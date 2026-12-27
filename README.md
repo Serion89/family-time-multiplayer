@@ -128,5 +128,8 @@ mod logo and the pictures of the game are not covered by the MIT license.
 
 ## Credits
 
-<p align="center"><a href="https://github.com/Ciel-441"><img src="https://avatars.githubusercontent.com/u/327354846?v=4&s=300" width="150" height="150" alt="Ciel"></a><a href="https://github.com/Serion89"><img src="https://avatars.githubusercontent.com/u/205588838?v=4&s=300" width="150" height="150" alt="Serion"></a></p>
-<p align="center">Made by <a href="https://github.com/Ciel-441"><b>Ciel</b></a> and <a href="https://github.com/Serion89"><b>Serion</b></a></p>
+<p align="center">
+  <a href="https://github.com/Ciel-441"><img src="docs/images/credit-ciel.svg" width="230" alt="Ciel, @Ciel-441"></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://github.com/Serion89"><img src="docs/images/credit-serion.svg" width="230" alt="Serion, @Serion89"></a>
+</p>
