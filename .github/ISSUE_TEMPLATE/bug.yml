@@ -1,0 +1,41 @@
+name: Bug report
+description: Something is broken or looks different for two players
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: role
+    attributes:
+      label: Who saw it?
+      options: [Host, Guest, Both]
+    validations:
+      required: true
+  - type: input
+    id: players
+    attributes:
+      label: Number of players and connection
+      placeholder: 3 players, Radmin VPN
+  - type: input
+    id: version
+    attributes:
+      label: Mod version and game version
+      description: The mod version is on the "You" page
+      placeholder: 1.0.0, Episode 3 build 108
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Drag FamilyTime_Data/Multiplayer/multiplayer.log into this field, from the host and from the guest if possible. It can contain addresses and player names. Remove them if you like.
+  - type: input
+    id: mods
+    attributes:
+      label: Other mods
+      placeholder: none
