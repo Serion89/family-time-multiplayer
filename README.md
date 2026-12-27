@@ -126,10 +126,31 @@ were host or guest, and which version you have. Please add the log: `FamilyTime_
 The code is under the [MIT license](LICENSE). Family Time, its logo and its characters belong to the game's developer. The
 mod logo and the pictures of the game are not covered by the MIT license.
 
-## Credits
+---
 
-<p align="center">
-  <a href="https://github.com/Ciel-441"><img src="docs/images/credit-ciel.svg" width="230" alt="Ciel, @Ciel-441"></a>
-  &nbsp;&nbsp;&nbsp;
-  <a href="https://github.com/Serion89"><img src="docs/images/credit-serion.svg" width="230" alt="Serion, @Serion89"></a>
-</p>
+## Maintainers & Owners
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" width="240">
+        <a href="https://github.com/Ciel-441">
+          <img src="https://avatars.githubusercontent.com/u/327354846?v=4" width="96" height="96" alt="Ciel" /><br />
+          <sub><b>Ciel</b> (@Ciel-441)</sub>
+        </a><br /><br />
+        <a href="https://github.com/Ciel-441">
+          <img src="https://img.shields.io/badge/GitHub-Ciel--441-181717?style=flat-square&logo=github" alt="Ciel-441" />
+        </a>
+      </td>
+      <td align="center" width="240">
+        <a href="https://github.com/Serion89">
+          <img src="https://avatars.githubusercontent.com/u/205588838?v=4" width="96" height="96" alt="Serion" /><br />
+          <sub><b>Serion</b> (@Serion89)</sub>
+        </a><br /><br />
+        <a href="https://github.com/Serion89">
+          <img src="https://img.shields.io/badge/GitHub-Serion89-181717?style=flat-square&logo=github" alt="Serion89" />
+        </a>
+      </td>
+    </tr>
+  </table>
+</div>
