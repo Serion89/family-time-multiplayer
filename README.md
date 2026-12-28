@@ -7,24 +7,32 @@
 > you care about. If something breaks, [please report it](https://github.com/Serion89/family-time-multiplayer/issues/new/choose).
 > Every report helps.
 
-> [!IMPORTANT]
-> **Pups are the only creatures that are shared.** Chickens, pigs, fish, enemies, berries, grass, meat, bowls and other food are
-> separate for every player: if you kill a chicken or pick a berry, your friends still see theirs.
-
 This is an unofficial fan mod. The developer of Family Time did not make it and does not support it. It contains no game
 files, so you need your own copy of the game.
 
-![Another player with their pup and Wolf Mama](docs/images/friend.jpg)
+![Another player with a pup and a Wolf Mama. The picture is from version 1.0.0.](docs/images/friend.jpg)
 
 ## What the mod includes
 
 - **Your world, shared.** Play a new world, a saved one or the one you are in, with up to 32 players (8 by default).
 - **Building together.** Parts, blueprints, digging, trees, bushes, rocks and planted seeds.
-- **Shared pups.** Feed them, name them, pick them up. Everyone sees the same.
-- **Shared building materials** such as logs and stones. Carry them, drop them, throw them.
-- **Visible friends** with names, shirt colors and a personal pup and Wolf Mama that follow them.
+- **Shared items and animals.** Carry logs and food, hunt, fish and feed. Everyone sees the same.
+- **Pups of your own.** Only you can call and command yours. You may pick up a friend's pup.
+- **Cook and build together.** Cauldrons, wells and doors are shared. You see the tool a friend holds and what they are about
+  to build.
+- **Hand things over** or high five (H).
+- **Find each other.** Arrows point to friends out of view, and marks name what they point at.
+- **Visible friends** with names and shirt colors.
+- **A Wolf Mama for every player.** Only you can carry and command yours. Your friends see and hear what she does,
+  with a tail and ears in the color of your shirt.
+- **Sleep together.** The night starts when every player is in bed.
 - **Its own pages in the game's book.** Join, open a world, see who is there, visit or remove players.
 - **Chat** with speech bubbles.
+- **Point and wave.** Mark a spot for everyone, or wave, point, cheer and sit.
+- **Smooth movement** of other players, also on an uneven connection.
+- **No doubled items** when two players take the same thing at the same moment.
+- **Reconnects by itself** after a lost connection.
+- **Optional router setup (UPnP)** for hosting without a VPN app. Off by default.
 - **LAN games appear by themselves**, also in Hamachi and Radmin VPN networks.
 - **Password, player limit** and a switch that stops guests from building.
 - **Safe saves.** The shared world is saved as `MP_<name>`. Your singleplayer saves are not changed.
@@ -39,7 +47,8 @@ files, so you need your own copy of the game.
 
 ## Install
 
-1. Download `FamilyTimeMP-1.0.0.zip` from [Releases](https://github.com/Serion89/family-time-multiplayer/releases).
+1. Download the newest `FamilyTimeMP` zip from [Releases](https://github.com/Serion89/family-time-multiplayer/releases). Until 1.1.0 is
+   there, you can [build it yourself](docs/AI_DEVELOPMENT_GUIDE.md).
 2. **Extract** the zip into any folder. Do not start the installer inside the zip.
 3. Close the game and run `Install.cmd`. If it asks for the game, select `FamilyTime.exe`.
    Windows may warn about an unknown file. The installer is a readable script: `setup.ps1`.
@@ -71,47 +80,72 @@ network, then the host opens a world.
 The host's Multiplayer page shows the address for the first three. These apps count as a public network in Windows, so allow
 Family Time for **public** networks in the Windows Firewall as well.
 
-Without such an app, the host has to forward TCP port 7777 in the router. Set a password then: the mod does not encrypt its
-traffic, and anyone who finds an open port can try to join.
+Without such an app, the host has to forward TCP port 7777 in the router, or switch on *Open my router automatically (UPnP)*
+on the host page. Set a password then: the mod does not encrypt its traffic, and anyone who finds an open port can try to
+join.
 
 | Key | Action |
 | --- | --- |
 | F4 | Open the book at the Multiplayer page |
 | T | Chat |
+| G | Mark the point you look at |
+| H | Give the held item to the player you look at, or high five (press within 2 seconds of each other) |
+| Z, X, C, V | Wave, point, cheer, sit |
 
-## What does not work yet
+## What is new in 1.1.0
 
-- **Animals and enemies** are not shared: chickens, pigs, fish and everything hostile. Every player has their own.
-- **Food and small things** are not shared: berries, grass, cord, seeds, bones, meat and bowls.
-- **The story's Wolf Mama** is not shared.
-- **Cauldrons, wells and other stations** only update their contents after a night or with *Refresh world*.
-- **Only the host can end the day.** Afterwards everyone gets a fresh copy of the world, with a short loading screen.
-- **The host's game stops for a moment** when someone joins.
+Everyone in a session needs this version. The full list is in the [changelog](CHANGELOG.md).
+
+- **Animals, enemies, fish, food, bowls and seeds are shared.** When one player kills a chicken, it is gone for all.
+- **Pups of your own.** Only you can call, command and name yours. A friend without pups gets three. Friends' pups walk evenly,
+  and pups you locked stay locked after a night.
+- **A Wolf Mama for every player**, with a tail and ears in the color of the player. She comes along when a friend joins, and
+  keeps moving when her player looks away.
+- **One night for all.** It starts when every player is in bed.
+- **Cauldrons, wells and doors** are shared, and so are unlocked blueprints.
+- **Hand things over**, high five, wave, point, cheer, sit and mark places.
+- **Reconnects by itself**, moves smoothly on uneven connections, and can open the router's port (UPnP).
+
+## Limits and known bugs
+
+- **Not explained yet:** in one test with visible windows, a held item was not in the hand, a friend walked unevenly and a chicken was
+  missing for the other player. The same checks pass in tests without windows.
+- **Animals far away from the host** stand still in the host's world, also when a guest is next to them.
+- **Flash floods** appear at random for every player.
+- **Water on the ground** and **stations other than cauldrons, wells and doors** only update after a night or with
+  *Refresh world*.
+- **After a night** everyone gets a fresh copy of the host's world, with a short loading screen.
+- **The host's game stops for a moment** when someone joins, longer in big worlds.
 - **If the host's game closes**, the world is as old as its last save. It is saved every 5 minutes and with *Close to friends*.
+- **Up to 32 players** can be allowed, but only three were ever tested together.
+- **The connection is not encrypted.** Use a password, or an app such as Radmin VPN or Tailscale.
+- **Everyone needs the same game build and mod version.** Only Episode 3, build 108, on Windows was tested.
+- **Other mods** that change the world only for their own player can make two players see different things. *Refresh world* helps.
 
-## Coming features
+Found something else? [Please report it](https://github.com/Serion89/family-time-multiplayer/issues/new/choose).
 
-Planned for the next versions. Not in the download yet, and the list can change.
+## What may come next
 
-- **Shared animals and enemies.** Everyone sees the same chicken, and when one player kills it, it is gone for all.
-- **Shared food and gathering:** berries, grass, seeds, meat, soup and bowls.
-- **Shared cauldrons and wells.** Cook together in one pot.
-- **Hand things to a friend**, or give a high five.
-- **Emotes:** wave, point, cheer and sit.
-- **Marks** that show everyone the place you mean, and arrows to friends who are out of view.
-- **See what friends do:** the tool in their hand and what they are about to build.
-- **Smoother movement** on uneven connections.
-- **Automatic reconnect** after a lost connection.
-- **Optional router setup (UPnP)** for hosting without a VPN app.
+Ideas, not promises. The order can change.
+
+- Friends' pups that call you "Uncle!" when you pick them up. It is in the code, but switched off until it sounds right.
+- Animals that also move when only a guest is near them.
+- The same floods and water for everybody.
+- The other stations.
+- A night without the loading screen.
+- Tests on two separate PCs, over the internet and with more players.
 
 ## How well is it tested?
 
-90 automatic checks with two and three real copies of the game pass, on **one PC**. We have **not** tested two separate PCs,
-real internet connections, more than three players or long sessions. Details: [Testing and benchmarks](docs/TESTING.md).
+Version 1.1.0 was tested with real copies of the game, all on **one PC**. The test with three players passes (51 checks). The test
+with two players has **not had a full clean pass yet**: the last hidden run passed 184 of 186 checks, and the bug behind the other two
+is fixed. A run with visible windows failed five more, about held items, even walking and a chicken. Nobody knows why yet. We have
+**not** tested two separate PCs, real internet connections, more than three players or long sessions. Details:
+[Testing and benchmarks](docs/TESTING.md).
 
 ## Benchmark
 
-Measured with an existing world of 985 building parts, 243 items and 166 pups, two games on one laptop (Ryzen 7 7840HS,
+Version 1.0.0, measured with an existing world of 985 building parts, 243 items and 166 pups, two games on one laptop (Ryzen 7 7840HS,
 RTX 4060 Laptop). [How it was measured](docs/TESTING.md#benchmark)
 
 | | Host | Guest |
