@@ -13,6 +13,7 @@ namespace FamilyTimeMP
     {
         Offline,
         OpeningWorld,   // host: the chosen world is loading
+        Reconnecting,   // guest: the connection was lost, waiting for the next try
         Connecting,     // guest: handshake
         Downloading,    // guest: receiving the world
         LoadingWorld,   // guest: the game is loading it
@@ -38,13 +39,22 @@ namespace FamilyTimeMP
             public byte[] Nonce;
             public float ConnectedAt;
             public string KeyHash;
+            public string Family;        // see FamilyOf
+            public string Instance;      // random per running game
             public bool Accepted;
             public bool Following;      // has received a WorldMark, so it gets every world change
             public float NextWorldRequest;
+            public bool WantsWorld;
             public float ChatBudget = 5f;
         }
 
+        /// <summary>Seconds before each try to get back after a lost connection. Tests shorten them.</summary>
+        internal static float[] RetryWaits = { 1f, 2f, 4f, 8f, 8f };
+        // Tells the host that a new connection comes from the same running game as an old one.
+        private static readonly string Instance = Guid.NewGuid().ToString("N");
+
         public readonly ModConfig Config;
+        public readonly Actions Actions;
         public readonly Dictionary<int, PlayerInfo> Players = new Dictionary<int, PlayerInfo>();
         public readonly BuildSync Build;
         public readonly TerrainSync Terrain;
@@ -52,6 +62,7 @@ namespace FamilyTimeMP
         public readonly ItemSync Items;
         public readonly CreatureSync Creatures;
         public readonly TimeSync Clock;
+        public readonly StationSync Stations;
         public readonly WorldTransfer Transfer;
         public readonly PlayerSync People;
 
@@ -77,6 +88,13 @@ namespace FamilyTimeMP
         private bool _hasSpawn;
         private Vector3 _spawn;
         private Vector3? _returnTo;
+        private bool _wasHere;           // the shared world was entered in this session
+        private string _host = "";
+        private int _port;
+        private int _tries;              // tries to reconnect since the connection was lost
+        private float _retryAt;
+        private Upnp _router;
+        private string _routerStatus = "";
 
         public SessionState State { get; private set; }
         public bool IsHost { get; private set; }
@@ -98,20 +116,31 @@ namespace FamilyTimeMP
             _mods = mods;
             _lan = lan;
             WorldName = Address = "";
+            Actions = new Actions(this);
             Build = new BuildSync(this);
             Terrain = new TerrainSync(this);
             Props = new PropSync(this);
             Items = new ItemSync(this);
             Creatures = new CreatureSync(this);
             Clock = new TimeSync(this);
+            Stations = new StationSync(this);
             Transfer = new WorldTransfer(this);
             People = new PlayerSync(this);
-            _modules = new SyncModule[] { Build, Terrain, Props, Items, Creatures, Clock };
+            _modules = new SyncModule[] { Build, Stations, Terrain, Props, Items, Creatures, Clock };
         }
 
         public bool HasGuests { get { return _guests.Count > 0; } }
 
         public bool CanStart { get { return State == SessionState.Offline; } }
+
+        /// <summary>A guest whose screen shows the host's world, also while the connection is being restored.</summary>
+        public bool InHostWorld { get { return !IsHost && _wasHere; } }
+
+        /// <summary>Which try to get back is running, 0 when the connection is fine.</summary>
+        public int Retry { get { return _tries; } }
+
+        /// <summary>What UPnP has to say, empty when it is off.</summary>
+        public string RouterStatus { get { return _routerStatus; } }
 
         /// <summary>True when an event raised by the game right now is something the local player or world did.</summary>
         public bool IsLocalAction
@@ -164,6 +193,8 @@ namespace FamilyTimeMP
             _sessionPassword = password ?? "";
             Address = port == Protocol.DefaultPort ? address : address + ":" + port;
             Config.RememberHost(address, port);
+            _host = address;
+            _port = port;
             _net = MultiplayerApi.TransportFactory();
             SetState(SessionState.Connecting);
             _net.StartClient(address, port);
@@ -186,12 +217,14 @@ namespace FamilyTimeMP
             };
             _nextAutosave = Time.unscaledTime + Config.AutosaveMinutes * 60f;
             _refusals = 0;
+            if (Config.Upnp) _router = new Upnp(Config.Port);
             EnterWorld();
             Notify("Your world is open. Friends can join now.");
         }
 
         private void EnterWorld()
         {
+            _wasHere = true;
             _gameSession = GameSession.Instance;
             SetState(SessionState.InWorld);
             BeginModules();
@@ -212,6 +245,7 @@ namespace FamilyTimeMP
             if (!_modulesActive) return;
             _modulesActive = false;
             for (int i = 0; i < _modules.Length; i++) _modules[i].End();
+            Actions.Reset();
         }
 
         // ------------------------------------------------------------------
@@ -229,16 +263,18 @@ namespace FamilyTimeMP
         public void Quit()
         {
             _leftWorld = true;
+            Upnp router = _router;
             Stop("");
+            if (router != null) router.Wait(1500);
             WorldTransfer.DeleteGuestFiles();
         }
 
         public void Stop(string reason)
         {
             if (State == SessionState.Offline) return;
-            bool wasInWorld = State == SessionState.InWorld;
+            bool started = _wasHere;
             // False when the player already went somewhere else, for example by loading one of their own saves.
-            bool showsHostWorld = !IsHost && !_leftWorld && (wasInWorld || State == SessionState.LoadingWorld || Transfer.IsResync);
+            bool showsHostWorld = !IsHost && !_leftWorld && (started || State == SessionState.LoadingWorld || Transfer.IsResync);
             Log.Info("Session ended: " + (reason.Length == 0 ? "left" : reason));
 
             if (IsHost && _net != null)
@@ -247,7 +283,11 @@ namespace FamilyTimeMP
                 foreach (int id in _guests.Keys) _net.Disconnect(id, goodbye);
                 SaveProfiles();
             }
+            if (_router != null) _router.Stop();
+            _router = null;
+            _routerStatus = "";
             EndModules();
+            Creatures.ForgetOwners();
             Transfer.Reset();
             People.Reset();
             ITransport net = _net;
@@ -265,14 +305,66 @@ namespace FamilyTimeMP
             _returnTo = null;
             _gameSession = null;
             _leftWorld = false;
+            _wasHere = false;
+            _tries = 0;
             Applying = 0;
             IsHost = false;
             LocalId = 0;
             SetState(SessionState.Offline);
             if (Ended != null) Ended(reason);
-            if (wasInWorld) MultiplayerApi.RaiseEnded(reason);
+            if (started) MultiplayerApi.RaiseEnded(reason);
             // A guest must not keep playing in, or save, a world that belongs to the host.
             if (showsHostWorld) GameAccess.ReturnToMenu(reason.Length == 0 ? "You left the multiplayer world." : reason);
+        }
+
+        // ------------------------------------------------------------------
+        // A lost connection
+        // ------------------------------------------------------------------
+
+        // Only a guest who was in the world is brought back. A refusal, a kick and a closing host send a Reject
+        // packet first, which ends the session, so they never get here.
+        private void Lost(string reason)
+        {
+            // While the game loads a world there is no safe way to let go of it.
+            if (!_wasHere || State == SessionState.LoadingWorld)
+            {
+                Stop(reason);
+                return;
+            }
+            if (GameSession.Instance != _gameSession || GameAccess.IsLoading) _leftWorld = true;
+            if (_leftWorld || _tries >= RetryWaits.Length)
+            {
+                Stop(_leftWorld ? reason : "The connection was lost and could not be restored. " + reason);
+                return;
+            }
+            if (State == SessionState.InWorld)
+            {
+                PlayerController player = World.playerController;
+                if (player != null && player.IsPossessing) _returnTo = player.CachedInstancePosition;
+                EndModules();
+            }
+            if (_net != null) _net.Stop();
+            _net = null;
+            Creatures.ForgetOwners();
+            Transfer.Reset();
+            People.Reset();
+            foreach (PlayerInfo player in Players.Values) if (!player.IsLocal) MultiplayerApi.RaiseLeft(player);
+            Players.Clear();
+            _pendingChanges.Clear();
+            _buffering = false;
+            Applying = 0;
+            _retryAt = Time.unscaledTime + RetryWaits[_tries++];
+            SetState(SessionState.Reconnecting);
+            Notify("The connection was lost. Trying to get back (" + _tries + " of " + RetryWaits.Length + ")...");
+        }
+
+        // The player went to the menu or loaded something else while the connection was being restored.
+        private bool WalkedAway()
+        {
+            if (_tries == 0 || (GameSession.Instance == _gameSession && !GameAccess.IsLoading)) return false;
+            _leftWorld = true;
+            Stop("You left the world.");
+            return true;
         }
 
         // ------------------------------------------------------------------
@@ -285,11 +377,19 @@ namespace FamilyTimeMP
             ReceiveAll();
             switch (State)
             {
+                case SessionState.Reconnecting:
+                    if (WalkedAway() || Time.unscaledTime < _retryAt) break;
+                    _net = MultiplayerApi.TransportFactory();
+                    SetState(SessionState.Connecting);
+                    _net.StartClient(_host, _port);
+                    break;
                 case SessionState.OpeningWorld: TickOpening(); break;
                 case SessionState.Connecting:
-                    if (Time.unscaledTime - _stateSince > HandshakeTimeout) Stop("The host did not answer.");
+                    if (!WalkedAway() && Time.unscaledTime - _stateSince > HandshakeTimeout) Lost("The host did not answer.");
                     break;
                 case SessionState.Downloading:
+                    if (!WalkedAway()) Transfer.TickGuest();
+                    break;
                 case SessionState.LoadingWorld:
                     Transfer.TickGuest();
                     break;
@@ -331,6 +431,7 @@ namespace FamilyTimeMP
             }
             if (!_modulesActive)
             {
+                if (IsHost && GameAccess.IsSerializerBusy) return; // the name of the save is known at the very end
                 BeginModules();
                 if (IsHost) SendWorldToEveryone("The host loaded another world.");
             }
@@ -343,6 +444,11 @@ namespace FamilyTimeMP
         private void TickHost(float dt)
         {
             Transfer.TickHost();
+            if (_router != null && _router.Status != _routerStatus)
+            {
+                _routerStatus = _router.Status;
+                Notify(_routerStatus);
+            }
             // A night changes far more than single events can describe, so everyone gets the new world.
             bool sleeping = _gameSession.IsSleeping;
             int day = World.dayManager == null ? _lastDay : World.dayManager.Day;
@@ -359,6 +465,10 @@ namespace FamilyTimeMP
             {
                 guest.ChatBudget = Mathf.Min(5f, guest.ChatBudget + dt);
                 if (!guest.Accepted && now - guest.ConnectedAt > HandshakeTimeout) _scratchIds.Add(guest.Id);
+                if (!guest.WantsWorld || now < guest.NextWorldRequest) continue;
+                guest.WantsWorld = false;
+                guest.NextWorldRequest = now + 10f;
+                Transfer.QueueFor(guest.Id, "");
             }
             for (int i = 0; i < _scratchIds.Count; i++) Refuse(_scratchIds[i], "The handshake took too long.");
 
@@ -485,6 +595,30 @@ namespace FamilyTimeMP
             return sent;
         }
 
+        // ------------------------------------------------------------------
+        // Families: whose pup is whose
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// Host: what the pups of a player are remembered by, null for the host's own. Goes into saves, which can be
+        /// shared, so it does not reveal the key the player joins with.
+        /// </summary>
+        public string FamilyOf(int player)
+        {
+            Guest guest;
+            return _guests.TryGetValue(player, out guest) ? guest.Family : null;
+        }
+
+        /// <summary>Host: the player who looks after the pups of a family, the host while its player is not in the world.</summary>
+        public int PlayerOfFamily(string family)
+        {
+            PlayerInfo player;
+            if (family != null)
+                foreach (Guest guest in _guests.Values)
+                    if (guest.Family == family && Players.TryGetValue(guest.Id, out player) && player.IsInWorld) return guest.Id;
+            return Protocol.HostId;
+        }
+
         public void MarkFollowing(int guestId)
         {
             Guest guest;
@@ -546,7 +680,7 @@ namespace FamilyTimeMP
         {
             if (!HasGuests) return;
             Notify(reason);
-            foreach (Guest guest in _guests.Values) if (guest.Accepted) Transfer.QueueFor(guest.Id, reason);
+            foreach (Guest guest in _guests.Values) if (guest.Accepted) { guest.WantsWorld = false; Transfer.QueueFor(guest.Id, reason); }
         }
 
         public bool TeleportLocalPlayer(Vector3 position)
@@ -584,7 +718,7 @@ namespace FamilyTimeMP
                         break;
                     case TransportEventType.Disconnected:
                         if (IsHost) RemoveGuest(e.PeerId, e.Reason);
-                        else Stop(e.Reason);
+                        else Lost(e.Reason);
                         break;
                     case TransportEventType.Data:
                         try { Receive(e.PeerId, e.Data); }
@@ -620,13 +754,12 @@ namespace FamilyTimeMP
             switch (type)
             {
                 case PacketType.WorldRequest:
-                    if (Time.unscaledTime < guest.NextWorldRequest) return;
-                    guest.NextWorldRequest = Time.unscaledTime + 10f;
-                    Transfer.QueueFor(peer, "");
+                    guest.WantsWorld = true; // sent by TickHost, not more often than every 10 seconds
                     return;
                 case PacketType.WorldReady:
                     Transfer.Forget(peer);
                     if (_modulesActive) Items.SendHolders(peer);
+                    Creatures.Arrived(peer, !player.IsInWorld);
                     if (!player.IsInWorld)
                     {
                         player.IsInWorld = true;
@@ -641,8 +774,12 @@ namespace FamilyTimeMP
                     if (MultiplayerApi.AllowChat(player, text)) PublishChat(player, text);
                     return;
                 case PacketType.ModMessage: MultiplayerApi.Deliver(peer, reader); return;
+                case PacketType.PupLocks: Creatures.ReadLocks(peer, reader); return; // also counts while a new world is on its way
                 case PacketType.PlayerState:
-                case PacketType.FamilyCall:
+                case PacketType.Marker:
+                case PacketType.Preview:
+                case PacketType.Interact:
+                case PacketType.Mama:
                     People.Handle(type, peer, reader);
                     return;
             }
@@ -672,6 +809,7 @@ namespace FamilyTimeMP
                     MultiplayerApi.RaiseJoined(player);
                     return;
                 case PacketType.PlayerLeft: RemovePlayer(reader.Int()); return;
+                case PacketType.PupOwners: Creatures.ReadOwners(reader); return;
                 case PacketType.WorldReady:
                     if (Players.TryGetValue(reader.Int(), out player))
                     {
@@ -692,7 +830,10 @@ namespace FamilyTimeMP
                     return;
                 case PacketType.ModMessage: MultiplayerApi.Deliver(Protocol.HostId, reader); return;
                 case PacketType.PlayerState:
-                case PacketType.FamilyCall:
+                case PacketType.Marker:
+                case PacketType.Preview:
+                case PacketType.Social:
+                case PacketType.Mama:
                     People.Handle(type, Protocol.HostId, reader);
                     return;
                 case PacketType.WorldMark:
@@ -771,7 +912,7 @@ namespace FamilyTimeMP
             }
             // The host only sees a hash of the key, so it cannot use it to pose as this player elsewhere.
             ByteWriter hello = Protocol.Packet(PacketType.Hello).String(Config.PlayerName).String(ModConfig.Hex(Config.PlayerColor))
-                .String(Hash("player" + Config.PlayerKey)).String(ProvePassword(nonce, _sessionPassword));
+                .String(Hash("player" + Config.PlayerKey)).String(ProvePassword(nonce, _sessionPassword)).String(Instance);
             _mods.WriteList(hello);
             Send(Protocol.HostId, hello.ToArray());
         }
@@ -782,18 +923,26 @@ namespace FamilyTimeMP
             Color color = ParseColor(reader.String());
             string key = reader.String();
             string proof = reader.String();
+            string instance = Text.Clean(reader.String(), 32);
             string problem = null;
             if (key.Length != 64 || !IsHex(key)) problem = "Your game sent invalid data.";
             else if (_password.Length > 0 && proof != ProvePassword(guest.Nonce, _password)) problem = "Wrong password.";
-            else if (Players.Count >= Config.MaxPlayers) problem = "This world is full.";
-            else problem = _mods.Compare(reader) ?? MultiplayerApi.RefuseJoin(name, key);
             if (problem == null)
             {
+                // The same running game joining again means its old connection is dead, even if nobody noticed yet.
+                // Another game with the same key (a copied settings file) is turned away, so that two of them
+                // cannot keep pushing each other out.
+                Guest old = null;
                 foreach (Guest other in _guests.Values)
                 {
-                    if (other != guest && other.KeyHash == key) problem = "You are already in this world.";
+                    if (other == guest || other.KeyHash != key) continue;
+                    if (instance.Length > 0 && other.Instance == instance) old = other;
+                    else problem = "You are already in this world.";
                 }
+                if (problem == null && old != null) Refuse(old.Id, "You joined again.");
             }
+            if (problem == null)
+                problem = Players.Count >= Config.MaxPlayers ? "This world is full." : _mods.Compare(reader) ?? MultiplayerApi.RefuseJoin(name, key);
             if (problem != null)
             {
                 Refuse(guest.Id, problem);
@@ -801,6 +950,8 @@ namespace FamilyTimeMP
             }
 
             guest.KeyHash = key;
+            guest.Family = Hash("family" + key).Substring(0, 24);
+            guest.Instance = instance;
             guest.Accepted = true;
             PlayerInfo player = new PlayerInfo { Id = guest.Id, Name = UniqueName(name), Color = color, Ping = -1 };
             Vector3 spawn;
@@ -831,6 +982,7 @@ namespace FamilyTimeMP
             {
                 PlayerInfo player = ReadPlayer(reader);
                 Players[player.Id] = player;
+                if (_wasHere) MultiplayerApi.RaiseJoined(player); // back after a lost connection
             }
             Players[LocalId] = new PlayerInfo
             {
@@ -885,6 +1037,7 @@ namespace FamilyTimeMP
             if (guest.Accepted && Players.TryGetValue(peer, out player)) SaveProfile(guest, player);
             _guests.Remove(peer);
             Transfer.Forget(peer);
+            Actions.Remove(peer);
             Items.ReleaseOwner(peer);
             Creatures.ReleaseOwner(peer);
             if (!guest.Accepted) return;
@@ -917,7 +1070,7 @@ namespace FamilyTimeMP
                 _returnTo = World.playerController.CachedInstancePosition;
             if (resync && reason.Length > 0) Notify(Text.Clean(reason, 100));
             EndModules();
-            Transfer.BeginReceive(resync || _returnTo.HasValue);
+            Transfer.BeginReceive(resync || _wasHere);
             SetState(SessionState.Downloading);
         }
 
@@ -935,7 +1088,7 @@ namespace FamilyTimeMP
         /// <summary>The game finished loading the host's world.</summary>
         public void WorldLoaded()
         {
-            bool first = !_returnTo.HasValue;
+            bool first = !_wasHere;
             if (first) EnterWorld();
             else
             {
@@ -948,15 +1101,20 @@ namespace FamilyTimeMP
             Creatures.MapLoadedCreatures(Transfer.CreatureIds);
             ReplayChanges();
 
+            // After a lost connection the host says where we were.
+            if (_tries > 0 && _hasSpawn) _returnTo = _spawn;
             PlayerInfo host;
             if (_returnTo.HasValue) TeleportLocalPlayer(_returnTo.Value);
             else if (_hasSpawn) TeleportLocalPlayer(_spawn);
             else if (Players.TryGetValue(Protocol.HostId, out host) && People.HasPosition(host.Id))
                 TeleportLocalPlayer(host.Position + new Vector3(1.2f, 0.2f, 0f));
             _returnTo = null;
+            People.Mamas.WorldLoaded();
             Players[LocalId].IsInWorld = true;
             Send(Protocol.HostId, Protocol.Packet(PacketType.WorldReady).ToArray());
             if (first) Notify("Welcome to " + WorldName + "!");
+            else if (_tries > 0) Notify("You are back.");
+            _tries = 0;
         }
 
         private void ReplayChanges()

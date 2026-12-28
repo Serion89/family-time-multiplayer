@@ -38,7 +38,12 @@ namespace FamilyTimeMP
                 // While the guest sleeps, its bed drives the clock. The host's world replaces it afterwards.
                 bool sleeping = family.GameSession.Instance != null && family.GameSession.Instance.IsSleeping;
                 _days.enabled = sleeping;
-                if (sleeping) return;
+                if (sleeping)
+                {
+                    // The night the guest's own game plays through must not end in its own game over.
+                    if (WolfMama.ActiveInstance != null) WolfMama.ActiveInstance.ResetRagePoints();
+                    return;
+                }
                 if (_state.Moving) _state.Timer += dt;
                 GameAccess.SetDay(_days, _state);
                 return;

@@ -18,7 +18,14 @@ namespace FamilyTimeMP
         // Players
         PlayerState = 10,
         Chat = 11,
-        FamilyCall = 12,
+        // 12 was used before version 3
+        Marker = 13,        // a "look here" point
+        Preview = 14,       // where someone is about to build
+        Interact = 15,      // client -> host: hand over or high five
+        Social = 16,        // host -> client
+        Mama = 17,          // each player's own Wolf Mama
+        PupOwners = 18,     // host -> client: whose pup is whose
+        PupLocks = 19,      // client -> host: which of its own pups a player locked or unlocked
 
         // World snapshot
         WorldRequest = 20,  // client -> host
@@ -39,11 +46,17 @@ namespace FamilyTimeMP
         ItemRemove = 36,
         ItemGrab = 37,
         ItemRelease = 38,
+        BlueprintUnlock = 39,
         CreatureRemove = 40,
-        CreatureHunger = 41,
+        CreatureHunger = 41,   // hunger of a creature, or the soup in a bowl
         CreatureName = 42,
-        CreatureCreated = 43, // client -> host
+        CreatureCreated = 43, // client -> host: I made this; host -> client: there is a new one
         CreatureMapped = 44,  // host -> client
+        Cauldron = 45,      // client -> host: what changed; host -> client: the state
+        Well = 46,
+        Door = 47,
+        ItemGive = 48,      // host -> client
+        ItemAnimal = 49,    // an item is a tied animal
 
         // World state (latest value wins, may be dropped)
         ItemMoves = 50,
@@ -56,7 +69,7 @@ namespace FamilyTimeMP
 
     internal static class Protocol
     {
-        public const int Version = 2;
+        public const int Version = 3;
         public const int DefaultPort = 7777;
         public const int DiscoveryPort = 7778;
         public const int MaxPacketBytes = 1024 * 1024;
@@ -68,7 +81,7 @@ namespace FamilyTimeMP
         /// <summary>World changes that must be replayed after a client finishes loading a snapshot.</summary>
         public static bool IsWorldChange(PacketType type)
         {
-            return type >= PacketType.BuildPart && type <= PacketType.CreatureMapped;
+            return type >= PacketType.BuildPart && type <= PacketType.ItemAnimal;
         }
 
         public static bool IsWorldState(PacketType type)

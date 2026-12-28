@@ -24,6 +24,13 @@ namespace FamilyTimeMP
             _buffer = bigger;
         }
 
+        /// <summary>Forgets the content but keeps the buffer, so a writer can be used again.</summary>
+        public ByteWriter Clear()
+        {
+            Length = 0;
+            return this;
+        }
+
         public ByteWriter Byte(byte value)
         {
             Reserve(1);
@@ -34,6 +41,14 @@ namespace FamilyTimeMP
         public ByteWriter Bool(bool value) { return Byte(value ? (byte)1 : (byte)0); }
 
         public ByteWriter UShort(ushort value) { return Byte((byte)value).Byte((byte)(value >> 8)); }
+
+        /// <summary>Overwrites two bytes written before, for a count that is known only at the end.</summary>
+        internal ByteWriter SetUShort(int position, ushort value)
+        {
+            _buffer[position] = (byte)value;
+            _buffer[position + 1] = (byte)(value >> 8);
+            return this;
+        }
 
         public ByteWriter Int(int value)
         {
@@ -60,6 +75,51 @@ namespace FamilyTimeMP
         public ByteWriter Vector3(Vector3 v) { return Float(v.x).Float(v.y).Float(v.z); }
 
         public ByteWriter Quaternion(Quaternion q) { return Float(q.x).Float(q.y).Float(q.z).Float(q.w); }
+
+        // Short forms for state that is repeated many times per second. Never use them for packets that must be exact.
+
+        /// <summary>9 bytes: 1/256 m steps (error under 2 mm per axis), good for +-32 km.</summary>
+        internal ByteWriter CompactPosition(Vector3 v) { return Fixed24(v.x).Fixed24(v.y).Fixed24(v.z); }
+
+        private ByteWriter Fixed24(float value)
+        {
+            int q = Mathf.RoundToInt(Mathf.Clamp(value, -32767f, 32767f) * 256f);
+            return Byte((byte)q).Byte((byte)(q >> 8)).Byte((byte)(q >> 16));
+        }
+
+        /// <summary>4 bytes: the largest component is left out and restored from the other three (10 bits each).</summary>
+        internal ByteWriter CompactRotation(Quaternion q)
+        {
+            int largest = 0;
+            float most = q.x;
+            for (int i = 1; i < 4; i++)
+            {
+                if (Mathf.Abs(Part(q, i)) <= Mathf.Abs(most)) continue;
+                largest = i;
+                most = Part(q, i);
+            }
+            float sign = most < 0f ? -1f : 1f;
+            uint packed = (uint)largest;
+            for (int i = 0, shift = 2; i < 4; i++)
+            {
+                if (i == largest) continue;
+                packed |= (uint)Mathf.Clamp(Mathf.RoundToInt((Part(q, i) * sign * 1.41421356f + 1f) * 511.5f), 0, 1023) << shift;
+                shift += 10;
+            }
+            return Int((int)packed);
+        }
+
+        // The game has no indexer on Quaternion any more.
+        private static float Part(Quaternion q, int i) { return i == 0 ? q.x : i == 1 ? q.y : i == 2 ? q.z : q.w; }
+
+        /// <summary>1 byte when still, else 7. Up to 127 m/s in 1/256 steps.</summary>
+        internal ByteWriter CompactVelocity(Vector3 v)
+        {
+            if (v.sqrMagnitude < 0.0025f) return Byte(0);
+            return Byte(1).Fixed8(v.x).Fixed8(v.y).Fixed8(v.z);
+        }
+
+        private ByteWriter Fixed8(float value) { return UShort((ushort)(short)Mathf.RoundToInt(Mathf.Clamp(value, -127f, 127f) * 256f)); }
 
         /// <summary>Raw bytes without a length prefix.</summary>
         public ByteWriter Bytes(byte[] data, int offset, int count)
@@ -164,6 +224,45 @@ namespace FamilyTimeMP
             float length = x * x + y * y + z * z + w * w;
             if (length < 0.5f || length > 1.5f) return UnityEngine.Quaternion.identity;
             return new Quaternion(x, y, z, w);
+        }
+
+        internal Vector3 CompactPosition()
+        {
+            float x = Fixed24(), y = Fixed24(), z = Fixed24();
+            return new Vector3(x, y, z);
+        }
+
+        private float Fixed24()
+        {
+            int i = Take(3);
+            int q = _data[i] | (_data[i + 1] << 8) | (_data[i + 2] << 16);
+            return ((q << 8) >> 8) / 256f;
+        }
+
+        internal Quaternion CompactRotation()
+        {
+            uint packed = (uint)Int();
+            int largest = (int)(packed & 3);
+            float a = Component(packed, 2), b = Component(packed, 12), c = Component(packed, 22);
+            float d = Mathf.Sqrt(Mathf.Max(0f, 1f - a * a - b * b - c * c)); // the one that was left out
+            switch (largest)
+            {
+                case 0: return new Quaternion(d, a, b, c);
+                case 1: return new Quaternion(a, d, b, c);
+                case 2: return new Quaternion(a, b, d, c);
+                default: return new Quaternion(a, b, c, d);
+            }
+        }
+
+        private static float Component(uint packed, int shift) { return (((packed >> shift) & 1023) / 511.5f - 1f) * 0.70710678f; }
+
+        internal Vector3 CompactVelocity()
+        {
+            if (Byte() == 0) return UnityEngine.Vector3.zero;
+            float x = (short)UShort() / 256f, y = (short)UShort() / 256f, z = (short)UShort() / 256f;
+            Vector3 v = new Vector3(x, y, z);
+            float speed = v.magnitude;
+            return speed > 100f ? v * (100f / speed) : v;
         }
 
         public byte[] Bytes(int count)

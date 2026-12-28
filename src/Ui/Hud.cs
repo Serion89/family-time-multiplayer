@@ -20,6 +20,8 @@ namespace FamilyTimeMP
             public Image Bubble;
             public TextMeshProUGUI BubbleText;
             public bool Used;
+            public int Metres = -1;   // markers and arrows only
+            public RectTransform Arrow;
         }
 
         private readonly Plugin _plugin;
@@ -39,6 +41,7 @@ namespace FamilyTimeMP
         private bool _chatChanged;
         private float _nextRefresh;
         private float _nextBuild;
+        private readonly Dictionary<int, object> _arrowKeys = new Dictionary<int, object>(); // one tag per player, apart from the name tag
 
         public Hud(Plugin plugin) { _plugin = plugin; }
 
@@ -197,6 +200,8 @@ namespace FamilyTimeMP
 
         private static string StatusLine(Session session)
         {
+            if (session.Retry > 0 && (session.State == SessionState.Reconnecting || session.State == SessionState.Connecting))
+                return "Connection lost. Reconnecting, try " + session.Retry + " of " + Session.RetryWaits.Length + "...";
             switch (session.State)
             {
                 case SessionState.OpeningWorld: return "Opening your world...";
@@ -205,7 +210,10 @@ namespace FamilyTimeMP
                     return session.Transfer.TotalMegabytes <= 0f ? "Waiting for the host's world..."
                         : "Downloading the world  " + Mathf.FloorToInt(session.Transfer.Progress * 100f) + "%";
                 case SessionState.LoadingWorld: return "Loading the world...";
-                case SessionState.InWorld: return session.Clock.HostIsSleeping ? "The host is asleep. A new day begins soon." : "";
+                case SessionState.InWorld:
+                    if (session.Clock.HostIsSleeping) return "The host is asleep. A new day begins soon.";
+                    return session.People.Sleepers > 0 && session.Players.Count > 1
+                        ? session.People.Sleepers + " of " + session.Players.Count + " players are in bed." : "";
                 default: return "";
             }
         }
@@ -234,18 +242,21 @@ namespace FamilyTimeMP
             Camera camera = Camera.main;
             if (camera != null && session.State == SessionState.InWorld && _plugin.Config.NameTags && !_plugin.Menu.IsOpen)
             {
+                RemotePlayer near = session.People.Social.Target();
                 foreach (RemotePlayer remote in session.People.Remotes)
                 {
-                    if (remote.Visible)
-                        UpdateTag(camera, remote, remote.Position + Vector3.up * 2.15f, remote.Info.Name, remote.Info.Color,
-                            Time.unscaledTime < remote.BubbleUntil ? remote.Bubble : "");
-                }
-                foreach (Companions family in session.People.Families)
-                {
-                    if (family.Visible && Time.unscaledTime < family.PupLineUntil)
-                        UpdateTag(camera, family, family.PupPosition + Vector3.up * 1.05f, "", Color.white, family.PupLine);
+                    if (!remote.Visible) continue;
+                    string bubble = Time.unscaledTime < remote.BubbleUntil ? remote.Bubble : "";
+                    if (bubble.Length == 0 && remote == near) bubble = Hint(session);
+                    UpdateTag(camera, remote, remote.Position + Vector3.up * 2.15f, remote.Info.Name, remote.Info.Color, bubble);
                 }
             }
+            if (camera != null && session.State == SessionState.InWorld && !_plugin.Menu.IsOpen)
+                foreach (PupLine line in session.Creatures.Lines) UpdateTag(camera, line, line.Position + Vector3.up * 1.05f, "", Color.white, line.Text);
+            if (camera != null && session.State == SessionState.InWorld && !_plugin.Menu.IsOpen)
+                foreach (Marker marker in session.People.Markers) UpdateMarker(camera, session, marker);
+            if (camera != null && session.State == SessionState.InWorld && _plugin.Config.PlayerArrows && !_plugin.Menu.IsOpen)
+                foreach (RemotePlayer remote in session.People.Remotes) UpdateArrow(camera, session, remote);
             _unused.Clear();
             foreach (KeyValuePair<object, Tag> pair in _tags) if (!pair.Value.Used) _unused.Add(pair.Key);
             for (int i = 0; i < _unused.Count; i++)
@@ -253,6 +264,100 @@ namespace FamilyTimeMP
                 Object.Destroy(_tags[_unused[i]].Root.gameObject);
                 _tags.Remove(_unused[i]);
             }
+        }
+
+        private string _handOver, _highFive;
+
+        // What the interaction key would do for the player in front.
+        private string Hint(Session session)
+        {
+            if (_handOver == null)
+            {
+                _handOver = _plugin.Config.InteractKey + ": hand over";
+                _highFive = _plugin.Config.InteractKey + ": high five";
+            }
+            return session.Items.IdInHand() != 0 ? _handOver : _highFive;
+        }
+
+        // A player who is off screen or too far for a name tag gets an arrow at the edge.
+        private void UpdateArrow(Camera camera, Session session, RemotePlayer remote)
+        {
+            PlayerInfo me;
+            if (!remote.Visible || !session.Players.TryGetValue(session.LocalId, out me)) return;
+            Vector3 position = remote.Position + Vector3.up * 1.2f;
+            Vector3 screen = camera.WorldToScreenPoint(position);
+            bool inView = screen.z > 0.3f && screen.x > 0f && screen.x < Screen.width && screen.y > 0f && screen.y < Screen.height;
+            if (inView && screen.z <= TagDistance) return;
+            object key;
+            if (!_arrowKeys.TryGetValue(remote.Info.Id, out key)) _arrowKeys[remote.Info.Id] = key = new object();
+            Tag tag;
+            if (!_tags.TryGetValue(key, out tag))
+            {
+                tag = new Tag { Root = UiKit.Area(_tagLayer, 0f, 0f, 0f, 0f) };
+                // A ">" that turns towards the player.
+                tag.Arrow = UiKit.Area(tag.Root, 0f, 0f, 0f, 0f);
+                Label(tag.Arrow, -20f, 24f, 40f, 48f, 44f, Color.Lerp(remote.Info.Color, Color.white, 0.3f), TextAlignmentOptions.Center).text = ">";
+                tag.Bubble = Box(tag.Root, 260f, 34f, new Color(0f, 0f, 0f, 0.55f));
+                tag.Bubble.rectTransform.anchoredPosition = new Vector2(-130f, -22f);
+                tag.BubbleText = Label(tag.Bubble.transform, 0f, 0f, 260f, 34f, 23f, Color.Lerp(remote.Info.Color, Color.white, 0.6f), TextAlignmentOptions.Center);
+                _tags[key] = tag;
+            }
+            tag.Used = true;
+            int metres = Mathf.RoundToInt(Vector3.Distance(me.Position, remote.Position));
+            if (metres != tag.Metres)
+            {
+                tag.Metres = metres;
+                tag.BubbleText.text = remote.Info.Name + "  " + metres + " m";
+            }
+            Vector2 direction = Place(tag, screen);
+            tag.Arrow.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(direction.y, direction.x) * 57.29578f);
+        }
+
+        // Puts a tag over a point, or at the edge of the screen when the point is out of view. Returns the direction from the middle.
+        private Vector2 Place(Tag tag, Vector3 screen)
+        {
+            float centreX = Screen.width * 0.5f, centreY = Screen.height * 0.5f, scale = _canvas.scaleFactor;
+            float x = screen.x - centreX, y = screen.y - centreY;
+            if (screen.z < 0f) // behind the camera the picture is mirrored
+            {
+                x = -x;
+                y = -y;
+                if (Mathf.Abs(x) < 1f && Mathf.Abs(y) < 1f) y = -1f;
+            }
+            float fit = Mathf.Min((centreX - 150f * scale) / Mathf.Max(1f, Mathf.Abs(x)), (centreY - 70f * scale) / Mathf.Max(1f, Mathf.Abs(y)));
+            if (screen.z < 0f || fit < 1f)
+            {
+                x *= fit;
+                y *= fit;
+            }
+            tag.Root.anchoredPosition = new Vector2((centreX + x) / scale, (centreY + y - Screen.height) / scale);
+            return new Vector2(x, y);
+        }
+
+        // A dot in the player's colour with name and distance. Out of view it waits at the edge of the screen.
+        private void UpdateMarker(Camera camera, Session session, Marker marker)
+        {
+            PlayerInfo owner, me;
+            if (!session.Players.TryGetValue(marker.Owner, out owner) || !session.Players.TryGetValue(session.LocalId, out me)) return;
+            Tag tag;
+            if (!_tags.TryGetValue(marker, out tag))
+            {
+                tag = new Tag { Root = UiKit.Area(_tagLayer, 0f, 0f, 0f, 0f) };
+                Box(tag.Root, 26f, 26f, new Color(0f, 0f, 0f, 0.75f)).rectTransform.anchoredPosition = new Vector2(-13f, 13f);
+                Box(tag.Root, 18f, 18f, owner.Color).rectTransform.anchoredPosition = new Vector2(-9f, 9f);
+                tag.Bubble = Box(tag.Root, 260f, 34f, new Color(0f, 0f, 0f, 0.55f));
+                tag.Bubble.rectTransform.anchoredPosition = new Vector2(-130f, -18f);
+                tag.BubbleText = Label(tag.Bubble.transform, 0f, 0f, 260f, 34f, 23f, Color.Lerp(owner.Color, Color.white, 0.6f), TextAlignmentOptions.Center);
+                _tags[marker] = tag;
+            }
+            tag.Used = true;
+            int metres = Mathf.RoundToInt(Vector3.Distance(me.Position, marker.Position));
+            if (metres != tag.Metres)
+            {
+                tag.Metres = metres;
+                tag.BubbleText.text = owner.Name + (marker.Label.Length > 0 ? ": " + marker.Label : "") + "  " + metres + " m";
+            }
+            Place(tag, camera.WorldToScreenPoint(marker.Position));
         }
 
         private void UpdateTag(Camera camera, object owner, Vector3 position, string name, Color color, string bubble)

@@ -172,7 +172,7 @@ namespace FamilyTimeMP
         // Everything on the page that can change by itself.
         private string Fingerprint()
         {
-            string result = Session.State + "|" + _showsYou + "|" + _world + "|" + _firstRow + "|" + GameAccess.IsPlaying + "|" + _message;
+            string result = Session.State + "|" + _showsYou + "|" + _world + "|" + _firstRow + "|" + GameAccess.IsPlaying + "|" + _message + "|" + Session.Retry + Session.RouterStatus;
             if (Session.State == SessionState.Offline)
             {
                 List<LanGame> games = _plugin.Lan.GetGames();
@@ -304,9 +304,9 @@ namespace FamilyTimeMP
             Caption(page, 560f, "Password");
             TMP_InputField password = _kit.Input(page, 165f, 623f, 600f, 96f, Config.Password, "none", 40);
             password.onValueChanged.AddListener(delegate (string value) { Config.Password = value; });
-            _kit.Button(page, 75f, 738f, 440f, 84f, Config.GuestsCanBuild ? "Friends may build" : "Friends only watch", Config.GuestsCanBuild ? UiKit.Blue : UiKit.Brown,
+            _kit.Button(page, 75f, 735f, 440f, 80f, Config.GuestsCanBuild ? "Friends may build" : "Friends only watch", Config.GuestsCanBuild ? UiKit.Blue : UiKit.Brown,
                 delegate { Config.GuestsCanBuild = !Config.GuestsCanBuild; Rebuild(); }, 46f);
-            _kit.Button(page, 530f, 738f, 325f, 84f, "Up to " + Config.MaxPlayers, UiKit.Blue, delegate
+            _kit.Button(page, 530f, 735f, 325f, 80f, "Up to " + Config.MaxPlayers, UiKit.Blue, delegate
             {
                 int[] steps = { 2, 4, 6, 8, 12, 16, 24, 32 };
                 int next = 0;
@@ -314,8 +314,10 @@ namespace FamilyTimeMP
                 Config.MaxPlayers = steps[next % steps.Length];
                 Rebuild();
             }, 46f);
-            _kit.Button(page, 215f, 846f, 500f, 125f, "Open World", UiKit.Green, OpenWorld);
-            _kit.Label(page, 75f, 980f, 780f, 100f, "Saved as \"MP_" + Config.WorldName + "\".\nYour other saves stay as they are.", 40f, UiKit.Title);
+            _kit.Button(page, 75f, 825f, 780f, 72f, "Open my router automatically (UPnP): " + (Config.Upnp ? "Yes" : "No"), Config.Upnp ? UiKit.Blue : UiKit.Brown,
+                delegate { Config.Upnp = !Config.Upnp; Config.Save(); Rebuild(); }, 38f);
+            _kit.Button(page, 215f, 907f, 500f, 110f, "Open World", UiKit.Green, OpenWorld);
+            _kit.Label(page, 75f, 1020f, 780f, 90f, "Saved as \"MP_" + Config.WorldName + "\".\nYour other saves stay as they are.", 40f, UiKit.Title);
         }
 
         private void PickWorld(int step)
@@ -355,12 +357,15 @@ namespace FamilyTimeMP
             }
             if (Session.State != SessionState.Offline) _kit.Label(left, 90f, 830f, 750f, 120f, "Friends see a new name or shirt\nthe next time you join.", 42f, UiKit.Title);
 
-            Switch(right, 230f, "Pup and Wolf Mama follow every player", Config.Companions, delegate { Config.Companions = !Config.Companions; });
-            Switch(right, 430f, "Names above players", Config.NameTags, delegate { Config.NameTags = !Config.NameTags; });
-            Switch(right, 630f, "Show my world to people nearby", Config.ShowOnLan, delegate { Config.ShowOnLan = !Config.ShowOnLan; });
-            _kit.Label(right, 75f, 860f, 780f, 170f, Config.ChatKey.ToUpperInvariant() + " to chat, " + Config.MenuKey.ToUpperInvariant()
-                + " to open these pages.\nMultiplayer mod " + MultiplayerApi.ModVersion, 42f, UiKit.Title);
+            Switch(right, 280f, "Names above players", Config.NameTags, delegate { Config.NameTags = !Config.NameTags; });
+            Switch(right, 450f, "Show my world to people nearby", Config.ShowOnLan, delegate { Config.ShowOnLan = !Config.ShowOnLan; });
+            Switch(right, 620f, "Arrows to players out of view", Config.PlayerArrows, delegate { Config.PlayerArrows = !Config.PlayerArrows; });
+            _kit.Label(right, 75f, 840f, 780f, 260f, Upper(Config.ChatKey) + " chat, " + Upper(Config.MenuKey) + " these pages, " + Upper(Config.MarkerKey)
+                + " show a place\n" + Upper(Config.WaveKey) + " wave, " + Upper(Config.PointKey) + " point, " + Upper(Config.CheerKey) + " cheer, "
+                + Upper(Config.SitKey) + " sit, " + Upper(Config.InteractKey) + " hand over or high five\nMultiplayer mod " + MultiplayerApi.ModVersion, 40f, UiKit.Title);
         }
+
+        private static string Upper(string key) { return key.ToUpperInvariant(); }
 
         private void Switch(Transform page, float y, string text, bool on, Action flip)
         {
@@ -370,6 +375,8 @@ namespace FamilyTimeMP
 
         private string ProgressText()
         {
+            if (Session.Retry > 0 && (Session.State == SessionState.Reconnecting || Session.State == SessionState.Connecting))
+                return "The connection was lost.\nTrying again, " + Session.Retry + " of " + Session.RetryWaits.Length + "...";
             switch (Session.State)
             {
                 case SessionState.OpeningWorld: return "Opening your world...";
@@ -415,17 +422,21 @@ namespace FamilyTimeMP
                     y += 106f;
                     shown++;
                 }
+                if (Session.RouterStatus.Length > 0)
+                {
+                    _kit.Label(left, 75f, y, 780f, 90f, Session.RouterStatus, 34f, UiKit.Title);
+                    y += 90f;
+                }
                 y = Mathf.Max(540f, y + 8f);
             }
             else y = 300f;
-            if (Config.Companions) _kit.Button(left, 265f, y, 400f, 104f, "Call my pup", UiKit.Blue, delegate { Session.People.CallMyPup(); CloseBook(); });
-            if (host) _kit.Button(left, 265f, y + 124f, 400f, 104f, "Save", UiKit.Green, delegate
+            if (host) _kit.Button(left, 265f, y, 400f, 104f, "Save", UiKit.Green, delegate
             {
                 Show("Saving...", false);
                 Session.SaveWorld(delegate (bool ok) { Show(ok ? "Saved as \"" + Session.SaveNameFor(Session.WorldName) + "\"." : "The world could not be saved.", !ok); });
             });
-            else _kit.Button(left, 265f, y + 124f, 400f, 104f, "Refresh world", UiKit.Brown, delegate { Session.RequestWorld(); CloseBook(); });
-            _kit.Button(left, 265f, y + 248f, 400f, 104f, host ? "Close to friends" : "Leave", UiKit.Red, delegate
+            else _kit.Button(left, 265f, y, 400f, 104f, "Refresh world", UiKit.Brown, delegate { Session.RequestWorld(); CloseBook(); });
+            _kit.Button(left, 265f, y + 124f, 400f, 104f, host ? "Close to friends" : "Leave", UiKit.Red, delegate
             {
                 Ask(host ? "Close the world to your friends? It is saved first, and you keep playing."
                     : "Leave this world? You can come back to the same place.", delegate { _message = ""; Session.Leave(); if (IsOpen) Rebuild(); });

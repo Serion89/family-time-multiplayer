@@ -31,14 +31,22 @@ namespace FamilyTimeMP
         public bool ShowOnLan = true;
         public bool GuestsCanBuild = true;
         public float AutosaveMinutes = 5f;
+        public bool Upnp;
 
         // Gameplay
-        public bool Companions = true;
+        public int StarterPups = 3;
         public bool NameTags = true;
+        public bool PlayerArrows = true;
 
         // Keys
         public string MenuKey = "F4";
         public string ChatKey = "T";
+        public string MarkerKey = "G";
+        public string WaveKey = "Z";
+        public string PointKey = "X";
+        public string CheerKey = "C";
+        public string SitKey = "V";
+        public string InteractKey = "H";
 
         // Tuning
         public float PlayerRate = 20f;
@@ -80,10 +88,18 @@ namespace FamilyTimeMP
             ShowOnLan = Get("host.show_on_lan", ShowOnLan);
             GuestsCanBuild = Get("host.guests_can_build", GuestsCanBuild);
             AutosaveMinutes = Get("host.autosave_minutes", AutosaveMinutes, 0f, 120f);
-            Companions = Get("game.companions", Companions);
             NameTags = Get("game.name_tags", NameTags);
+            Upnp = Get("host.upnp", Upnp);
+            StarterPups = Get("host.starter_pups", StarterPups, 0, 50);
+            PlayerArrows = Get("game.player_arrows", PlayerArrows);
             MenuKey = Get("keys.menu", MenuKey);
             ChatKey = Get("keys.chat", ChatKey);
+            MarkerKey = Get("keys.marker", MarkerKey);
+            WaveKey = Get("keys.wave", WaveKey);
+            PointKey = Get("keys.point", PointKey);
+            CheerKey = Get("keys.cheer", CheerKey);
+            SitKey = Get("keys.sit", SitKey);
+            InteractKey = Get("keys.interact", InteractKey);
             PlayerRate = Get("tuning.player_rate", PlayerRate, 5f, 60f);
             ItemRate = Get("tuning.item_rate", ItemRate, 2f, 30f);
             CreatureRate = Get("tuning.creature_rate", CreatureRate, 1f, 15f);
@@ -125,13 +141,15 @@ namespace FamilyTimeMP
             put("name", PlayerName); put("key", PlayerKey); put("color", Hex(PlayerColor));
             section("join", null); prefix = "join.";
             put("address", LastAddress); put("port", LastPort.ToString()); put("recent", string.Join("|", RecentHosts.ToArray()));
-            section("host", "autosave_minutes = 0 turns autosave off."); prefix = "host.";
+            section("host", "autosave_minutes = 0 turns autosave off. starter_pups: a friend without pups gets so many."); prefix = "host.";
             put("world", WorldName); put("password", Password); put("port", Port.ToString()); put("max_players", MaxPlayers.ToString());
             put("show_on_lan", Flag(ShowOnLan)); put("guests_can_build", Flag(GuestsCanBuild)); put("autosave_minutes", Number(AutosaveMinutes));
-            section("game", "companions gives every player a personal pup and Wolf Mama."); prefix = "game.";
-            put("companions", Flag(Companions)); put("name_tags", Flag(NameTags));
+            put("upnp", Flag(Upnp)); put("starter_pups", StarterPups.ToString());
+            section("game", null); prefix = "game.";
+            put("name_tags", Flag(NameTags)); put("player_arrows", Flag(PlayerArrows));
             section("keys", "Key names of the Unity Input System: F4, T, Backquote, Numpad0 ..."); prefix = "keys.";
-            put("menu", MenuKey); put("chat", ChatKey);
+            put("menu", MenuKey); put("chat", ChatKey); put("marker", MarkerKey);
+            put("wave", WaveKey); put("point", PointKey); put("cheer", CheerKey); put("sit", SitKey); put("interact", InteractKey);
             section("tuning", "Updates per second, and seconds. Higher rates are smoother and use more bandwidth."); prefix = "tuning.";
             put("player_rate", Number(PlayerRate)); put("item_rate", Number(ItemRate)); put("creature_rate", Number(CreatureRate));
             put("interpolation_delay", Number(InterpolationDelay));

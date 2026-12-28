@@ -49,7 +49,7 @@ namespace FamilyTimeMP
         /// <summary>Raised by one when members are added. Existing members keep working within a major mod version.</summary>
         public const int ApiVersion = 1;
 
-        public const string ModVersion = "1.0.0";
+        public const string ModVersion = "1.1.0";
 
         private static readonly Dictionary<string, Action<int, ByteReader>> Channels = new Dictionary<string, Action<int, ByteReader>>();
 
@@ -119,7 +119,7 @@ namespace FamilyTimeMP
             return Session != null && Session.TeleportLocalPlayer(position);
         }
 
-        /// <summary>Replaces the network connection. Call it in OnLoad. The factory runs once per session.</summary>
+        /// <summary>Replaces the network connection. Call it in OnLoad. The factory runs once per connection: again for each try to reconnect.</summary>
         public static void UseTransport(Func<ITransport> factory)
         {
             if (factory == null) throw new ArgumentNullException("factory");

@@ -28,7 +28,7 @@ namespace FamilyTimeMP
         }
 
         // RigidTransform treats all destroyed items as equal, which would break a normal dictionary.
-        private sealed class ByReference : IEqualityComparer<RigidTransform>
+        internal sealed class ByReference : IEqualityComparer<RigidTransform>
         {
             public bool Equals(RigidTransform a, RigidTransform b) { return ReferenceEquals(a, b); }
             public int GetHashCode(RigidTransform item) { return RuntimeHelpers.GetHashCode(item); }
@@ -43,6 +43,8 @@ namespace FamilyTimeMP
         private readonly List<Item> _held = new List<Item>();
         private readonly List<Item> _moved = new List<Item>();
         private readonly List<Item> _remoteHeld = new List<Item>();
+        private readonly List<RigidTransform> _carried = new List<RigidTransform>();
+        private readonly ByteWriter _packet = new ByteWriter(), _relay = new ByteWriter();
         private bool _spawningFromNetwork;
         private int _nextId;
         private int _scanIndex;
@@ -85,6 +87,7 @@ namespace FamilyTimeMP
             _held.Clear();
             _remoteHeld.Clear();
             _sideEffects.Clear();
+            _carried.Clear();
         }
 
         private Item Track(int id, RigidTransform body)
@@ -159,6 +162,11 @@ namespace FamilyTimeMP
         private void OnSpawned(RigidTransform body, int prefab)
         {
             if (_spawningFromNetwork) return;
+            if (Session.Creatures.IsEchoDrop(body.position))
+            {
+                _sideEffects.Add(body); // deleted at the next tick
+                return;
+            }
             if (Session.Applying > 0)
             {
                 // A by-product of a remote change, for example items that fall out of a removed station.
@@ -176,8 +184,12 @@ namespace FamilyTimeMP
             Item item;
             if (!_byBody.TryGetValue(body, out item)) return;
             Untrack(item);
-            if (Session.IsLocalAction) Session.SendWorld(Protocol.Packet(PacketType.ItemRemove).Int(item.Id));
+            if (!Session.IsLocalAction) return;
+            Session.Actions.Note(Actions.ItemKey(item.Id), Session.LocalId);
+            Session.SendWorld(WriteRemove(item.Id));
         }
+
+        private ByteWriter WriteRemove(int id) { return Protocol.Packet(PacketType.ItemRemove).Int(id).Int(Session.Actions.Current); }
 
         public void RemoveSideEffects()
         {
@@ -187,11 +199,11 @@ namespace FamilyTimeMP
             for (int i = 0; i < extra.Count; i++) if (_manager != null) _manager.Delete(extra[i]);
         }
 
-        private static ByteWriter WriteSpawn(Item item, int prefab)
+        private ByteWriter WriteSpawn(Item item, int prefab)
         {
             RigidTransform b = item.Body;
             return Protocol.Packet(PacketType.ItemSpawn).Int(item.Id).UShort((ushort)prefab)
-                .Vector3(b.position).Quaternion(b.rotation).Vector3(b.LinearVelocity);
+                .Vector3(b.position).Quaternion(b.rotation).Vector3(b.LinearVelocity).Int(Session.Actions.Current);
         }
 
         // ---- Every frame ----
@@ -199,6 +211,7 @@ namespace FamilyTimeMP
         public override void Tick(float dt)
         {
             if (_manager == null) return;
+            RemoveSideEffects();
             MoveRemoteHeld(dt);
             _timer += dt;
             float interval = 1f / Session.Config.ItemRate;
@@ -227,8 +240,8 @@ namespace FamilyTimeMP
 
         private void UpdateHeld()
         {
-            HandService hand = PlayerController.hand;
-            List<RigidTransform> carried = hand == null ? new List<RigidTransform>() : hand.CollectAllCarriedRigids();
+            List<RigidTransform> carried = _carried;
+            GameAccess.CarriedRigids(PlayerController.hand, carried);
             for (int i = 0; i < carried.Count; i++)
             {
                 Item item;
@@ -300,14 +313,20 @@ namespace FamilyTimeMP
             return _manager.TryGetManagedRigid(index, out body) && body.IsAlive && _byBody.TryGetValue(body, out item) ? item : null;
         }
 
+        // Moves are repeated all the time, so they are sent in short form: 18 bytes for a resting item instead of 44.
+        private static void WriteMove(ByteWriter writer, int id, Vector3 position, Quaternion rotation, Vector3 velocity)
+        {
+            writer.Int(id).CompactPosition(position).CompactRotation(rotation).CompactVelocity(velocity);
+        }
+
         private void SendMoves()
         {
             if (_moved.Count == 0) return;
-            ByteWriter packet = Protocol.Packet(PacketType.ItemMoves).UShort((ushort)_moved.Count);
+            ByteWriter packet = _packet.Clear().Byte((byte)PacketType.ItemMoves).UShort((ushort)_moved.Count);
             for (int i = 0; i < _moved.Count; i++)
             {
                 RigidTransform b = _moved[i].Body;
-                packet.Int(_moved[i].Id).Vector3(b.position).Quaternion(b.rotation).Vector3(b.LinearVelocity);
+                WriteMove(packet, _moved[i].Id, b.position, b.rotation, b.LinearVelocity);
             }
             if (!Session.SendWorld(packet, 0, true)) return; // congested: they stay marked as moved
             for (int i = 0; i < _moved.Count; i++)
@@ -328,6 +347,7 @@ namespace FamilyTimeMP
                 case PacketType.ItemGrab: ReadGrab(sender, reader); return true;
                 case PacketType.ItemRelease: ReadRelease(sender, reader); return true;
                 case PacketType.ItemMoves: ReadMoves(sender, reader); return true;
+                case PacketType.ItemGive: ReadGive(reader); return true;
                 default: return false;
             }
         }
@@ -338,9 +358,16 @@ namespace FamilyTimeMP
             Vector3 position = reader.Vector3();
             Quaternion rotation = reader.Quaternion();
             Vector3 velocity = reader.Velocity();
+            int number = reader.Int();
             RigidTransformDefinition prefab;
             if (_manager == null || _byId.ContainsKey(id) || !_manager.TryGetPrefab(prefabIndex, out prefab)) return;
             if (Session.IsHost && (id >> 20) != (sender & 0x7FF)) return; // guests only create ids of their own
+            Actions.Record record = Session.IsHost ? Session.Actions.Get(sender, number) : null;
+            if (record != null && record.Refused)
+            {
+                Session.Send(sender, WriteRemove(id).ToArray());
+                return;
+            }
             RigidTransform body;
             _spawningFromNetwork = true;
             try { body = _manager.Spawn(prefab, position, rotation); }
@@ -348,21 +375,77 @@ namespace FamilyTimeMP
             if (body == null) return;
             body.SetLinearVelocity(velocity);
             Item item = Track(id, body);
-            if (Session.IsHost) Session.SendWorld(WriteSpawn(item, prefabIndex), sender);
+            if (record == null) return;
+            record.Add(id);
+            Session.SendWorld(WriteSpawn(item, prefabIndex), sender);
         }
 
         private void ReadRemove(int sender, ByteReader reader)
         {
+            int id = reader.Int(), number = reader.Int();
             Item item;
-            if (!_byId.TryGetValue(reader.Int(), out item)) return;
+            _byId.TryGetValue(id, out item);
             if (Session.IsHost)
             {
-                if (item.Holder != 0 && item.Holder != sender) return;
-                Session.SendWorld(Protocol.Packet(PacketType.ItemRemove).Int(item.Id), sender);
+                Actions.Record record = Session.Actions.Get(sender, number);
+                if (item == null)
+                {
+                    // Somebody else used it first, so what the guest got out of it does not count.
+                    if (Session.Actions.Taken(Actions.ItemKey(id), sender)) Session.Actions.Refuse(record);
+                    return;
+                }
+                if (item.Holder != 0 && item.Holder != sender) Session.Actions.Refuse(record);
+                if (record.Refused)
+                {
+                    Restore(sender, item);
+                    return;
+                }
+                Session.Actions.Note(Actions.ItemKey(id), sender);
+                int prefab;
+                if (_manager != null && item.Body.IsAlive && _manager.TryGetManagedPrefabIndex(item.Body, out prefab))
+                    record.Add(new Actions.Used { Prefab = prefab, Position = item.Body.position, Rotation = item.Body.rotation });
+                Session.SendWorld(WriteRemove(id), sender);
             }
+            if (item != null) Delete(item);
+        }
+
+        private void Delete(Item item)
+        {
             if (_held.Contains(item)) Drop(item);
             Untrack(item);
             if (_manager != null) _manager.Delete(item.Body);
+        }
+
+        // Host: gives a guest back an item whose removal was refused.
+        private void Restore(int guest, Item item)
+        {
+            int prefab;
+            if (_manager == null || !item.Body.IsAlive || !_manager.TryGetManagedPrefabIndex(item.Body, out prefab)) return;
+            Session.Send(guest, WriteSpawn(item, prefab).ToArray());
+            Session.Creatures.SendAnimal(guest, item.Body, item.Id);
+            if (item.Holder != 0) Session.Send(guest, Protocol.Packet(PacketType.ItemGrab).Int(item.Id).Int(item.Holder).ToArray());
+        }
+
+        /// <summary>Host: a refused action had used this item up, so everybody gets it back, under a new id.</summary>
+        public void GiveBack(Actions.Used used)
+        {
+            RigidTransformDefinition prefab;
+            if (_manager == null || !_manager.TryGetPrefab(used.Prefab, out prefab)) return;
+            RigidTransform body;
+            _spawningFromNetwork = true;
+            try { body = _manager.Spawn(prefab, used.Position, used.Rotation); }
+            finally { _spawningFromNetwork = false; }
+            if (body != null) Session.SendWorld(WriteSpawn(Track(++_nextId, body), used.Prefab));
+        }
+
+        /// <summary>Host: removes an item that a refused action had created.</summary>
+        public void Undo(int id)
+        {
+            Item item;
+            if (!_byId.TryGetValue(id, out item)) return;
+            Session.Actions.Note(Actions.ItemKey(id), 0);
+            Session.SendWorld(WriteRemove(id));
+            Delete(item);
         }
 
         private void ReadGrab(int sender, ByteReader reader)
@@ -384,6 +467,11 @@ namespace FamilyTimeMP
                 Session.SendWorld(Protocol.Packet(PacketType.ItemGrab).Int(item.Id).Int(holder), sender);
             }
             if (holder == Session.LocalId) return;
+            HoldRemote(item, holder);
+        }
+
+        private void HoldRemote(Item item, int holder)
+        {
             Drop(item);
             item.Holder = holder;
             item.TargetPosition = item.Body.position;
@@ -413,15 +501,15 @@ namespace FamilyTimeMP
 
         private void ReadMoves(int sender, ByteReader reader)
         {
-            int count = reader.Count(44);
-            ByteWriter relay = null;
+            int count = reader.Count(18);
+            ByteWriter relay = _relay.Clear().Byte((byte)PacketType.ItemMoves).UShort(0);
             int relayed = 0;
             for (int i = 0; i < count; i++)
             {
                 int id = reader.Int();
-                Vector3 position = reader.Vector3();
-                Quaternion rotation = reader.Quaternion();
-                Vector3 velocity = reader.Velocity();
+                Vector3 position = reader.CompactPosition();
+                Quaternion rotation = reader.CompactRotation();
+                Vector3 velocity = reader.CompactVelocity();
                 Item item;
                 if (!_byId.TryGetValue(id, out item) || !item.Body.IsAlive || _held.Contains(item)) continue;
                 if (Session.IsHost)
@@ -429,8 +517,7 @@ namespace FamilyTimeMP
                     if (item.Holder != sender) continue;
                     item.TargetPosition = position;
                     item.TargetRotation = rotation;
-                    if (relay == null) relay = new ByteWriter();
-                    relay.Int(id).Vector3(position).Quaternion(rotation).Vector3(velocity);
+                    WriteMove(relay, id, position, rotation, velocity);
                     relayed++;
                     continue;
                 }
@@ -448,8 +535,91 @@ namespace FamilyTimeMP
                 item.Body.SetRotation(rotation);
                 item.Body.SetLinearVelocity(velocity);
             }
-            if (relay != null)
-                Session.SendWorld(Protocol.Packet(PacketType.ItemMoves).UShort((ushort)relayed).Bytes(relay.ToArray(), 0, relay.Length), sender, true);
+            if (relayed > 0) Session.SendWorld(relay.SetUShort(1, (ushort)relayed), sender, true);
+        }
+
+        /// <summary>The network id of an item, 0 when it has none.</summary>
+        public int IdOf(RigidTransform body)
+        {
+            Item item;
+            return _byBody.TryGetValue(body, out item) ? item.Id : 0;
+        }
+
+        /// <summary>The item with a network id, or null.</summary>
+        public RigidTransform BodyOf(int id)
+        {
+            Item item;
+            return _byId.TryGetValue(id, out item) ? item.Body : null;
+        }
+
+        // ---- Handing over ----
+
+        /// <summary>The network id of the item in the local player's hand, 0 when there is none.</summary>
+        public int IdInHand()
+        {
+            HandService hand = PlayerController.hand;
+            RigidTransform body = hand == null ? null : hand.HandCarriedRigid;
+            Item item;
+            return body != null && _byBody.TryGetValue(body, out item) ? item.Id : 0;
+        }
+
+        /// <summary>The name of the tracked item next to a point, or null.</summary>
+        public string NameAt(Vector3 point)
+        {
+            float best = 0.35f;
+            string name = null;
+            foreach (Item item in _byId.Values)
+            {
+                if (!item.Body.IsAlive) continue;
+                float distance = (item.Body.position - point).sqrMagnitude;
+                if (distance >= best || item.Body.Definition == null) continue;
+                best = distance;
+                name = item.Body.Definition.name;
+            }
+            return name;
+        }
+
+        /// <summary>Host: moves an item from one player's hand to another player. False when the giver does not hold it.</summary>
+        public bool Give(int from, int to, int id)
+        {
+            if (from == Session.LocalId) UpdateHeld(); // the pickup may be newer than the last regular check
+            Item item;
+            if (!_byId.TryGetValue(id, out item) || item.Holder != from || !item.Body.IsAlive) return false;
+            Session.SendWorld(Protocol.Packet(PacketType.ItemGive).Int(id).Int(from).Int(to));
+            ApplyGive(item, from, to);
+            return true;
+        }
+
+        private void ReadGive(ByteReader reader)
+        {
+            int id = reader.Int(), from = reader.Int(), to = reader.Int();
+            Item item;
+            if (!Session.IsHost && _byId.TryGetValue(id, out item) && item.Body.IsAlive) ApplyGive(item, from, to);
+        }
+
+        private void ApplyGive(Item item, int from, int to)
+        {
+            if (from == Session.LocalId) Drop(item);
+            if (to != Session.LocalId)
+            {
+                HoldRemote(item, to);
+                return;
+            }
+            _remoteHeld.Remove(item);
+            item.Body.RestoreRuntimeState(item.Body.position, item.Body.rotation, Vector3.zero, false, false);
+            item.Holder = to;
+            if (GameAccess.TryHold(PlayerController.hand, item.Body))
+            {
+                if (!_held.Contains(item)) _held.Add(item);
+                return;
+            }
+            // Hands are full: it lands in front of the feet, and everybody hears where.
+            PlayerController player = World.playerController;
+            if (player != null)
+                Free(item, player.CachedInstancePosition + Quaternion.Euler(0f, GameAccess.Yaw(player), 0f) * new Vector3(0f, 0.6f, 0.6f),
+                    item.Body.rotation, Vector3.zero);
+            item.Holder = 0;
+            Session.SendWorld(WriteRelease(item));
         }
 
         /// <summary>Host: tells a guest who just loaded the world which items are in someone's hands.</summary>

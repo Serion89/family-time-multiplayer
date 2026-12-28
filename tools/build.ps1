@@ -37,7 +37,7 @@ function Invoke-Compiler([string]$Output, [string[]]$Sources, [string[]]$Extra) 
     $refs = Get-ChildItem $managed -Filter *.dll | Where-Object {
         $_.Name -match '^(mscorlib|System|System\.Core|Assembly-CSharp|UnityEngine(\..+)?|Unity\.(TextMeshPro|InputSystem|Mathematics|Collections))\.dll$'
     } | ForEach-Object { "/r:$($_.FullName)" }
-    $refs += "/r:engine=$managed\UnityEngine.CoreModule.dll" # see src\Core\Background.cs
+    $refs += "/r:engine=$managed\UnityEngine.CoreModule.dll", "/r:engine=$managed\UnityEngine.AnimationModule.dll" # see src\Core\Background.cs
     & $host_ $Compiler /nologo /target:library /optimize+ /deterministic+ /langversion:7.3 /nostdlib+ /noconfig /warnaserror+ /nowarn:0436 "/pathmap:$root=." "/out:$Output" @refs @Extra @Sources
     if ($LASTEXITCODE -ne 0) { throw "The compiler reported errors." }
 }
@@ -45,7 +45,7 @@ function Invoke-Compiler([string]$Output, [string[]]$Sources, [string[]]$Extra) 
 $dll = Join-Path $OutDir "FamilyTimeMP.dll"
 Invoke-Compiler $dll (Get-ChildItem (Join-Path $root "src") -Recurse -Filter *.cs | ForEach-Object FullName) @()
 Invoke-Compiler (Join-Path $OutDir "HelloMod.dll") @((Join-Path $root "examples\HelloMod\HelloMod.cs")) @("/r:$dll")
-if ($PilotMod) { Invoke-Compiler (Join-Path $OutDir "PilotMod.dll") @((Join-Path $root "tests\PilotMod.cs")) @("/r:$dll") }
+if ($PilotMod) { Invoke-Compiler (Join-Path $OutDir "PilotMod.dll") @((Join-Path $root "tests\PilotMod.cs"), (Join-Path $root "tests\FriendBot.cs")) @("/r:$dll") }
 
 $version = [regex]::Match((Get-Content (Join-Path $root "src\Api\MultiplayerApi.cs") -Raw), 'ModVersion = "([^"]+)"').Groups[1].Value
 $stage = Join-Path $OutDir "FamilyTimeMP-$version"

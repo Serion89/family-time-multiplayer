@@ -31,7 +31,8 @@ namespace FamilyTimeMP
 
         private readonly List<Delayed> _delayed = new List<Delayed>();
         private ModLoader _mods;
-        private Key _menuKey, _chatKey;
+        private Key _menuKey, _chatKey, _interactKey;
+        private readonly Key[] _actionKeys = new Key[5]; // marker, then the emotes in PlayerSync's order
         private bool _uiHasInput;
         private InputActionMap _blockedMap;
         private bool _errorShown;
@@ -54,6 +55,12 @@ namespace FamilyTimeMP
             Config = new ModConfig(Path.Combine(Folder, "config.ini"));
             _menuKey = ParseKey(Config.MenuKey, Key.F4);
             _chatKey = ParseKey(Config.ChatKey, Key.T);
+            _actionKeys[0] = ParseKey(Config.MarkerKey, Key.G);
+            _actionKeys[PlayerSync.Wave] = ParseKey(Config.WaveKey, Key.Z);
+            _actionKeys[PlayerSync.Point] = ParseKey(Config.PointKey, Key.X);
+            _actionKeys[PlayerSync.Cheer] = ParseKey(Config.CheerKey, Key.C);
+            _actionKeys[PlayerSync.Sit] = ParseKey(Config.SitKey, Key.V);
+            _interactKey = ParseKey(Config.InteractKey, Key.H);
             Lan = new LanDiscovery();
             _mods = new ModLoader();
             Session = new Session(Config, _mods, Lan);
@@ -90,6 +97,7 @@ namespace FamilyTimeMP
             {
                 RunDelayed();
                 Session.Tick(Time.unscaledDeltaTime);
+                PupLedger.Tick();
                 ReadKeys();
                 UpdateInputOwner();
                 Hud.Tick();
@@ -131,8 +139,51 @@ namespace FamilyTimeMP
             // Letters go to the text field. Function keys always work.
             if (typing && _menuKey < Key.F1) return;
             if (keyboard[_menuKey].wasPressedThisFrame) Menu.Toggle();
-            else if (!typing && Session.State == SessionState.InWorld && GameAccess.IsPlaying && !PlayerController.showCursor.value
-                && keyboard[_chatKey].wasPressedThisFrame) Hud.OpenChat();
+            else if (!typing && Session.State == SessionState.InWorld && GameAccess.IsPlaying && !PlayerController.showCursor.value)
+            {
+                // showCursor covers the book, prompts and every other menu of the game.
+                if (keyboard[_chatKey].wasPressedThisFrame) Hud.OpenChat();
+                else ReadActionKeys(keyboard);
+            }
+        }
+
+        private void ReadActionKeys(Keyboard keyboard)
+        {
+            if (keyboard[_interactKey].wasPressedThisFrame && !GameUses(_interactKey))
+            {
+                Session.People.Social.Interact();
+                return;
+            }
+            for (int i = 0; i < _actionKeys.Length; i++)
+            {
+                if (!keyboard[_actionKeys[i]].wasPressedThisFrame || GameUses(_actionKeys[i])) continue;
+                if (i == 0) PointAtView();
+                else if (Session.People.StartEmote(i)) Hud.AddLine(i == PlayerSync.Wave ? "You wave." : i == PlayerSync.Point ? "You point."
+                    : i == PlayerSync.Cheer ? "You cheer." : "You sit down.");
+                return;
+            }
+        }
+
+        // The player can give the game's actions other keys. Then the game keeps the key.
+        private static bool GameUses(Key key)
+        {
+            PlayerController player = World.playerController;
+            if (player == null) return false;
+            string name = key.ToString();
+            string path = "<Keyboard>/" + char.ToLowerInvariant(name[0]) + name.Substring(1);
+            InputActionMap map = player.InputActionsAsset.FindActionMap("User", false);
+            if (map == null) return false;
+            foreach (InputBinding binding in map.bindings)
+                if (string.Equals(binding.effectivePath, path, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        private void PointAtView()
+        {
+            Camera camera = Camera.main;
+            World.HitInfo hit;
+            if (camera != null && World.Raycast(camera.transform.position, camera.transform.forward, 150f, out hit))
+                Session.People.PlaceMarker(hit.point, Session.People.Social.Describe(camera.transform.position, hit));
         }
 
         // While the chat is open the game must not react to the keyboard. The book does this by itself.
@@ -160,7 +211,7 @@ namespace FamilyTimeMP
                     _blockedMap = null;
                 }
             }
-            if (!wanted && Session.State == SessionState.InWorld && !Session.IsHost && player != null && player.isActiveAndEnabled)
+            if (!wanted && Session.InHostWorld && player != null && player.isActiveAndEnabled)
             {
                 // A quicksave here would overwrite the guest's own quicksave with the host's world.
                 DisableAction(player, "User/QuickSave");

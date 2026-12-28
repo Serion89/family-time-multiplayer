@@ -1,3 +1,4 @@
+using GAT;
 using UnityEngine;
 
 namespace FamilyTimeMP
@@ -9,7 +10,11 @@ namespace FamilyTimeMP
         private readonly MeshKit _kit = new MeshKit();
         private readonly Transform _hips, _chest, _head;
         private readonly Transform[] _shoulders = new Transform[2], _elbows = new Transform[2], _thighs = new Transform[2], _knees = new Transform[2];
-        private float _phase, _speed, _crouch, _carry;
+        private float _phase, _speed, _crouch, _carry, _gesture, _time;
+        private int _emote;
+        private readonly Transform[] _tools = new Transform[4];
+        private int _tool;
+        private float _swing, _lie;
 
         public PapaModel(string name, Color shirtColor)
         {
@@ -104,8 +109,47 @@ namespace FamilyTimeMP
             }, 2.4f);
         }
 
-        public void Animate(float dt, float speed, float pitch, bool crouching, bool carrying)
+        /// <summary>Shows a tool in the right hand. Each one is built when it is first needed.</summary>
+        public void Hold(Tool.ToolEnum tool)
         {
+            int wanted = (int)tool >= 1 && (int)tool <= _tools.Length ? (int)tool : 0;
+            if (wanted == _tool) return;
+            if (_tool != 0) _tools[_tool - 1].gameObject.SetActive(false);
+            _tool = wanted;
+            if (wanted == 0) return;
+            if (_tools[wanted - 1] == null) _tools[wanted - 1] = BuildTool((Tool.ToolEnum)wanted);
+            _tools[wanted - 1].gameObject.SetActive(true);
+        }
+
+        private Transform BuildTool(Tool.ToolEnum tool)
+        {
+            Material wood = _kit.Paint(new Color(0.45f, 0.30f, 0.17f)), metal = _kit.Paint(new Color(0.55f, 0.57f, 0.60f));
+            Transform grip = MeshKit.Pivot(_elbows[1], 0f, -0.35f, 0.03f); // the fist; z points ahead
+            if (tool == Tool.ToolEnum.BLUEPRINT)
+            {
+                Sheet(grip, _kit.Paint(new Color(0.24f, 0.45f, 0.68f)), new Vector3(0f, 0.02f, 0.14f), 0.17f, 0.005f, 0.12f);
+                return grip;
+            }
+            float length = tool == Tool.ToolEnum.SHOVEL ? 0.62f : 0.40f;
+            Transform handle = _kit.Skin(grip, wood, new[] { new Ring(-0.10f, 0.020f, 0.020f), new Ring(length, 0.020f, 0.020f) });
+            handle.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            if (tool == Tool.ToolEnum.MALLET) Sheet(grip, wood, new Vector3(0f, 0f, length), 0.055f, 0.11f, 0.055f);
+            else if (tool == Tool.ToolEnum.AXE) Sheet(grip, metal, new Vector3(0f, -0.06f, length - 0.04f), 0.012f, 0.09f, 0.055f);
+            else Sheet(grip, metal, new Vector3(0f, 0f, length + 0.10f), 0.085f, 0.008f, 0.12f);
+            return grip;
+        }
+
+        // A rounded box: half width, half height, half depth.
+        private void Sheet(Transform parent, Material material, Vector3 position, float x, float y, float z)
+        {
+            _kit.Skin(parent, material, new[] { new Ring(-y, x, z), new Ring(y, x, z) }, 5f).localPosition = position;
+        }
+
+        public void Animate(float dt, float speed, float pitch, bool crouching, bool carrying, int emote, bool working = false, bool lying = false)
+        {
+            if (emote != 0) _emote = emote; // kept while it fades out
+            _gesture = Mathf.Lerp(_gesture, emote != 0 ? 1f : 0f, 1f - Mathf.Exp(-10f * dt));
+            _time += dt;
             _speed = Mathf.Lerp(_speed, speed, 1f - Mathf.Exp(-10f * dt));
             _crouch = Mathf.Lerp(_crouch, crouching ? 1f : 0f, 1f - Mathf.Exp(-12f * dt));
             _carry = Mathf.Lerp(_carry, carrying ? 1f : 0f, 1f - Mathf.Exp(-12f * dt));
@@ -130,6 +174,81 @@ namespace FamilyTimeMP
             _chest.localRotation = Quaternion.Euler(24f * _crouch + breath * 0.8f, -step * 11f, 0f);
             float look = Mathf.Clamp(pitch, -50f, 50f);
             _head.localRotation = Quaternion.Euler(look - 24f * _crouch - 4f * walk - 9f * run, step * 5f, 0f);
+            if (_gesture > 0.01f) Gesture(look);
+            _swing = working && _tool != 0 ? _swing + dt * 11f : 0f;
+            if (_swing > 0f)
+            {
+                _shoulders[1].localRotation = Quaternion.Euler(-75f + Mathf.Cos(_swing) * 45f, 0f, 6f);
+                _elbows[1].localRotation = Quaternion.Euler(-35f, 0f, 0f);
+            }
+            _lie = Mathf.Lerp(_lie, lying ? 1f : 0f, 1f - Mathf.Exp(-6f * dt));
+            if (_lie > 0.01f)
+            {
+                // On the back, at about the height of a bed.
+                _hips.localPosition = Vector3.Lerp(_hips.localPosition, new Vector3(0f, 0.55f, 0f), _lie);
+                _hips.localRotation = Quaternion.Slerp(_hips.localRotation, Quaternion.Euler(-90f, 0f, 0f), _lie);
+                for (int i = 0; i < 2; i++)
+                {
+                    float side = i == 0 ? -1f : 1f;
+                    Lay(_thighs[i], 0f, side * 3f);
+                    Lay(_knees[i], 0f, 0f);
+                    Lay(_shoulders[i], 0f, side * 12f);
+                    Lay(_elbows[i], -8f, 0f);
+                }
+                Lay(_chest, 0f, 0f);
+                Lay(_head, 0f, 0f);
+            }
+        }
+
+        private void Lay(Transform joint, float x, float z) { joint.localRotation = Quaternion.Slerp(joint.localRotation, Quaternion.Euler(x, 0f, z), _lie); }
+
+        // Blends the walking pose into the emote.
+        private void Gesture(float look)
+        {
+            switch (_emote)
+            {
+                case PlayerSync.Wave:
+                    Turn(_shoulders[1], 0f, 0f, 150f);
+                    Turn(_elbows[1], 0f, 0f, Mathf.Sin(_time * 9f) * 38f);
+                    break;
+                case PlayerSync.Point:
+                    Turn(_shoulders[1], look - 90f, 0f, 4f);
+                    Turn(_elbows[1], 0f, 0f, 0f);
+                    break;
+                case PlayerSync.Cheer:
+                    for (int i = 0; i < 2; i++)
+                    {
+                        float side = i == 0 ? -1f : 1f;
+                        Turn(_shoulders[i], 0f, 0f, side * (158f + Mathf.Sin(_time * 10f) * 8f));
+                        Turn(_elbows[i], 0f, 0f, side * 18f);
+                    }
+                    _hips.localPosition += new Vector3(0f, Mathf.Abs(Mathf.Sin(_time * 8f)) * 0.07f * _gesture, 0f);
+                    break;
+                case PlayerSync.HighFive:
+                    Turn(_shoulders[1], -130f - Mathf.Sin(_time * 8f) * 12f, 0f, 8f);
+                    Turn(_elbows[1], -10f, 0f, 0f);
+                    break;
+                case PlayerSync.RaiseHand:
+                    Turn(_shoulders[1], -100f, 0f, 20f);
+                    Turn(_elbows[1], -60f, 0f, 0f);
+                    break;
+                case PlayerSync.Sit:
+                    for (int i = 0; i < 2; i++)
+                    {
+                        float side = i == 0 ? -1f : 1f;
+                        Turn(_thighs[i], -88f, 0f, side * 6f);
+                        Turn(_knees[i], 70f, 0f, 0f);
+                        Turn(_shoulders[i], -22f, 0f, side * 14f);
+                        Turn(_elbows[i], -35f, 0f, 0f);
+                    }
+                    _hips.localPosition = Vector3.Lerp(_hips.localPosition, new Vector3(0f, 0.42f, -0.1f), _gesture);
+                    break;
+            }
+        }
+
+        private void Turn(Transform joint, float x, float y, float z)
+        {
+            joint.localRotation = Quaternion.Slerp(joint.localRotation, Quaternion.Euler(x, y, z), _gesture);
         }
 
         public void Dispose()

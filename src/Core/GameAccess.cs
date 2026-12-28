@@ -13,7 +13,7 @@ namespace FamilyTimeMP
     /// Every use of the game's private members, in one place. A game update can only break the mod here:
     /// a missing member is logged once by name at startup and its feature falls back or turns off.
     /// </summary>
-    internal static class GameAccess
+    internal static partial class GameAccess
     {
         private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
@@ -29,6 +29,7 @@ namespace FamilyTimeMP
         private static readonly FieldInfo DayLength = Field(typeof(DayManager), "targetLength");
         private static readonly MethodInfo DayApply = Method(typeof(DayManager), "ApplyCurrentTimeOfDay");
         private static readonly FieldInfo ActivePlans = Field(typeof(BuildPlanManager), "activeBuildPlans");
+        private static readonly FieldInfo PlanCreated = Field(typeof(BuildPlanManager), "onBuildPlanCreated");
         private static readonly FieldInfo CachedCreatures = Field(typeof(GATChunkManager), "cachedInstances");
         private static readonly FieldInfo Release = Field(typeof(WorldSerializer), "releaseSettings");
         private static readonly MethodInfo SaveSections = Method(typeof(WorldSerializer), "SaveSectionsRoutine");
@@ -200,19 +201,53 @@ namespace FamilyTimeMP
             return null;
         }
 
-        // ---- Creatures ----
-
-        /// <summary>Handles of one creature type that the game stored away because their chunk is out of view.</summary>
-        public static void GetStoredCreatures(int template, HashSet<ushort> result)
+        /// <summary>
+        /// Shows another player's blueprint. Only the game itself hears of it: other mods act on the blueprints of
+        /// their own player, and a change to this one would stay on a single machine.
+        /// </summary>
+        public static bool ShowPlan(int template, Vector3Int cell, BuildPart.Rotation rotation)
         {
-            Dictionary<Vector2Int, Dictionary<int, List<GATChunkManager.ChunkCacheRecord>>> chunks =
-                Read<Dictionary<Vector2Int, Dictionary<int, List<GATChunkManager.ChunkCacheRecord>>>>(CachedCreatures, World.gatChunkManager, null);
-            if (chunks == null) return;
-            foreach (Dictionary<int, List<GATChunkManager.ChunkCacheRecord>> chunk in chunks.Values)
+            BuildPlanManager manager = World.buildPlanManager;
+            Action<BuildPlanManager.BuildPlan> all = Read<Action<BuildPlanManager.BuildPlan>>(PlanCreated, manager, null), game = null;
+            if (all == null) return manager.CreateBuildPlan(template, cell, rotation, 1f);
+            foreach (Delegate listener in all.GetInvocationList())
+                if (listener.Method.DeclaringType.Assembly == typeof(BuildPlanManager).Assembly) game += (Action<BuildPlanManager.BuildPlan>)listener;
+            PlanCreated.SetValue(manager, game);
+            try { return manager.CreateBuildPlan(template, cell, rotation, 1f); }
+            finally { PlanCreated.SetValue(manager, all); }
+        }
+
+        public static List<BuildPlanManager.BuildPlan> PlansAt(Vector3Int cell)
+        {
+            List<BuildPlanManager.BuildPlan> plans = Read<List<BuildPlanManager.BuildPlan>>(ActivePlans, World.buildPlanManager, null);
+            return plans == null ? new List<BuildPlanManager.BuildPlan>() : plans.FindAll(delegate (BuildPlanManager.BuildPlan p) { return p.gridPosition == cell; });
+        }
+
+        // ---- Hands ----
+
+        private static readonly FieldInfo HandSlot = Field(typeof(HandService), "handSlot");
+        private static readonly FieldInfo CarrySlots = Field(typeof(HandService), "carrySlots");
+        private static FieldInfo _slotRigid;
+
+        /// <summary>The items in the player's hands, without the new list the game's own method makes every call.</summary>
+        public static void CarriedRigids(HandService hand, List<RigidTransform> into)
+        {
+            into.Clear();
+            if (hand == null) return;
+            if (HandSlot == null || CarrySlots == null)
             {
-                List<GATChunkManager.ChunkCacheRecord> records;
-                if (!chunk.TryGetValue(template, out records)) continue;
-                for (int i = 0; i < records.Count; i++) result.Add((ushort)(records[i].packedMetadata & 0xFFFF));
+                into.AddRange(hand.CollectAllCarriedRigids());
+                return;
+            }
+            if (hand.HandCarriedRigid != null) into.Add(hand.HandCarriedRigid);
+            IList slots = CarrySlots.GetValue(hand) as IList;
+            for (int i = 0; slots != null && i < slots.Count; i++)
+            {
+                object slot = slots[i];
+                if (slot == null) continue;
+                if (_slotRigid == null) _slotRigid = Field(slot.GetType(), "activeRigid");
+                RigidTransform body = Read<RigidTransform>(_slotRigid, slot, null);
+                if (body != null) into.Add(body);
             }
         }
 

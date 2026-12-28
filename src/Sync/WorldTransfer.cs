@@ -49,7 +49,7 @@ namespace FamilyTimeMP
         private GameSession _loadingSession;
 
         public List<int> ItemIds = new List<int>();
-        public List<int> CreatureIds = new List<int>();
+        public List<CreatureSync.Known> CreatureIds = new List<CreatureSync.Known>();
 
         /// <summary>The guest already has a world and gets a newer copy.</summary>
         public bool IsResync { get; private set; }
@@ -57,6 +57,9 @@ namespace FamilyTimeMP
         public WorldTransfer(Session session) { _session = session; }
 
         public bool IsBusy { get { return _saving || _uploads.Count > 0; } }
+
+        /// <summary>The mod itself is saving the world, for a file or for a guest.</summary>
+        public bool IsSaving { get { return _saving; } }
 
         public float Progress { get { return _total <= 0 ? 0f : Mathf.Clamp01((float)_received / _total); } }
 
@@ -72,6 +75,7 @@ namespace FamilyTimeMP
         public void SaveQuietly(string path, string fallbackName, Action<bool, string> done)
         {
             _saving = true;
+            _session.Creatures.ReleaseLocks();
             // Bowls and rods in the hands of pups cannot be saved. The game drops them one frame earlier, too.
             if (World.commandService != null) World.commandService.DropHeldItemsForSave();
             Plugin.Instance.RunLater(0f, delegate
@@ -194,11 +198,13 @@ namespace FamilyTimeMP
 
         private byte[] WriteIds()
         {
-            List<int> items = _session.Items.CaptureIds(), creatures = _session.Creatures.CaptureIds();
+            List<int> items = _session.Items.CaptureIds();
+            List<CreatureSync.Known> creatures = _session.Creatures.CaptureIds();
             ByteWriter writer = new ByteWriter().Int(items.Count);
             for (int i = 0; i < items.Count; i++) writer.Int(items[i]);
             writer.Int(creatures.Count);
-            for (int i = 0; i < creatures.Count; i++) writer.UShort((ushort)creatures[i]);
+            for (int i = 0; i < creatures.Count; i++)
+                writer.UShort(creatures[i].Id).UShort(creatures[i].Handle).Byte(creatures[i].Template).Vector3(creatures[i].Position);
             return writer.ToArray();
         }
 
@@ -251,11 +257,12 @@ namespace FamilyTimeMP
                 if (_total <= 0 || _total > Protocol.MaxWorldBytes) throw new InvalidDataException("The world size is invalid.");
                 ByteReader ids = new ByteReader(reader.Blob());
                 ItemIds = new List<int>();
-                CreatureIds = new List<int>();
+                CreatureIds = new List<CreatureSync.Known>();
                 int items = ids.Int();
                 for (int i = 0; i < items; i++) ItemIds.Add(ids.Int());
                 int creatures = ids.Int();
-                for (int i = 0; i < creatures; i++) CreatureIds.Add(ids.UShort());
+                for (int i = 0; i < creatures; i++)
+                    CreatureIds.Add(new CreatureSync.Known { Id = ids.UShort(), Handle = ids.UShort(), Template = ids.Byte(), Position = ids.Vector3() });
                 _received = 0;
                 Directory.CreateDirectory(WorldSerializer.GetSessionsFolder());
                 _path = GuestPath + ".part";
