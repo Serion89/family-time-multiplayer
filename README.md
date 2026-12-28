@@ -7,6 +7,10 @@
 > you care about. If something breaks, [please report it](https://github.com/Serion89/family-time-multiplayer/issues/new/choose).
 > Every report helps.
 
+> [!IMPORTANT]
+> **Pups are the only creatures that are shared.** Chickens, pigs, fish, enemies, berries, grass, meat, bowls and other food are
+> separate for every player: if you kill a chicken or pick a berry, your friends still see theirs.
+
 This is an unofficial fan mod. The developer of Family Time did not make it and does not support it. It contains no game
 files, so you need your own copy of the game.
 
@@ -16,7 +20,8 @@ files, so you need your own copy of the game.
 
 - **Your world, shared.** Play a new world, a saved one or the one you are in, with up to 32 players (8 by default).
 - **Building together.** Parts, blueprints, digging, trees, bushes, rocks and planted seeds.
-- **Shared items and pups.** Carry logs and food, feed pups, name them, pick them up. Everyone sees the same.
+- **Shared pups.** Feed them, name them, pick them up. Everyone sees the same.
+- **Shared building materials** such as logs and stones. Carry them, drop them, throw them.
 - **Visible friends** with names, shirt colors and a personal pup and Wolf Mama that follow them.
 - **Its own pages in the game's book.** Join, open a world, see who is there, visit or remove players.
 - **Chat** with speech bubbles.
@@ -76,11 +81,28 @@ traffic, and anyone who finds an open port can try to join.
 
 ## What does not work yet
 
-- **Wild animals, enemies and the story's Wolf Mama** are not shared. Players can see them in different places.
+- **Animals and enemies** are not shared: chickens, pigs, fish and everything hostile. Every player has their own.
+- **Food and small things** are not shared: berries, grass, cord, seeds, bones, meat and bowls.
+- **The story's Wolf Mama** is not shared.
 - **Cauldrons, wells and other stations** only update their contents after a night or with *Refresh world*.
 - **Only the host can end the day.** Afterwards everyone gets a fresh copy of the world, with a short loading screen.
 - **The host's game stops for a moment** when someone joins.
 - **If the host's game closes**, the world is as old as its last save. It is saved every 5 minutes and with *Close to friends*.
+
+## Coming features
+
+Planned for the next versions. Not in the download yet, and the list can change.
+
+- **Shared animals and enemies.** Everyone sees the same chicken, and when one player kills it, it is gone for all.
+- **Shared food and gathering:** berries, grass, seeds, meat, soup and bowls.
+- **Shared cauldrons and wells.** Cook together in one pot.
+- **Hand things to a friend**, or give a high five.
+- **Emotes:** wave, point, cheer and sit.
+- **Marks** that show everyone the place you mean, and arrows to friends who are out of view.
+- **See what friends do:** the tool in their hand and what they are about to build.
+- **Smoother movement** on uneven connections.
+- **Automatic reconnect** after a lost connection.
+- **Optional router setup (UPnP)** for hosting without a VPN app.
 
 ## How well is it tested?
 
