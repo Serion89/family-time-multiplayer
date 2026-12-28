@@ -10,7 +10,8 @@ see [Making a multiplayer mod](MODDING.md).
    normal .NET and Unity methods do not exist. `tools/build.ps1` does this, and a missing method becomes a compiler error instead of
    a crash in the game. The C# version is 7.3.
 2. **Never put game files into the repository**: no DLLs, no assets, no decompiled code.
-3. **Private members of the game belong in `src/Core/GameAccess.cs`**, nowhere else. Look them up with the helpers there, and handle
+3. **Private members of the game belong in `src/Core/GameAccess.cs`** and its second part
+   `GameAccessPlay.cs`, nowhere else. Look them up with the helpers there, and handle
    the case that a member is missing.
 4. **The host decides.** In `Handle`, the host validates a guest's packet, applies it and passes it on. Never trust an index, a
    position or a length from the network.
@@ -30,7 +31,11 @@ see [Making a multiplayer mod](MODDING.md).
 | change a page of the menu | `src/Ui/Menu.cs`, one method per page |
 | change chat or name tags | `src/Ui/Hud.cs` |
 | change the player's look or walk | `src/Players/PapaModel.cs`: bodies are stacks of rings |
-| change the pup and Wolf Mama that follow players | `src/Players/Companions.cs` |
+| change whose pup is whose, or their locks | `src/Sync/PupFamilies.cs`, in saves `src/Sync/PupLedger.cs` |
+| change how friends' pups move | `src/Sync/PupPath.cs`, `CreatureSync.WalkPups` |
+| change what pups say | `src/Players/PupVoice.cs`, `src/Players/UncleWord.cs` |
+| change how Wolf Mama is shown to the others | `src/Players/MamaSync.cs`, `MamaPuppet.cs` and `MamaPaint.cs` there, `src/Core/Unseen.cs` |
+| change when the night starts | `src/Players/NightSync.cs` |
 | add a setting | `src/Core/ModConfig.cs`: field, `Get` in the constructor, `put` in `Save`, and a row in `docs/CONFIG.md` |
 | change joining, passwords, kicking | `src/Core/Session.cs` |
 | change how the world is copied | `src/Sync/WorldTransfer.cs` |
@@ -92,6 +97,7 @@ You need Windows, a copy of the game and a .NET SDK. A Unity editor brings one.
 .\tests\run.ps1 -HostDir C:\test\a -GuestDir C:\test\b                         # two players
 .\tests\run.ps1 -HostDir C:\test\a -GuestDir C:\test\b -ThirdDir C:\test\c     # three players
 .\tests\run.ps1 -HostDir C:\test\a -GuestDir C:\test\b -Save C:\saves\big.family   # costs in a big world
+.\tests\logic.ps1 -GameDir C:\test\a                                                   # no game is started
 .\tests\pictures.ps1 -GameDir C:\test\a -OutDir C:\test\pictures               # look at the menu and the models
 ```
 
@@ -108,16 +114,17 @@ You need Windows, a copy of the game and a .NET SDK. A Unity editor brings one.
 - Item ids of the game are physics shape ids. They differ on every machine and are reused. Use the ids of `ItemSync`.
 - `RigidTransform` overloads `==`: all destroyed items are equal. Compare with `ReferenceEquals`.
 - Pups live in GPU buffers. Read them with `AsyncGPUReadback`. An immediate read stops the whole game.
-- Pups far from the camera are stored away and have no valid handle for a while. That is not a deletion.
+- Animals far from the camera are stored away and have no valid handle for a while. That is not a deletion. Pups are never
+  stored away.
+- `AudioClip.GetData`, `SetData` and `Create` were removed. Sounds can only be changed while they play, with
+  `OnAudioFilterRead`, which runs on another thread.
 - The game reloads its scene when a new game starts, which destroys every manager. Modules get `End` and `Begin` around that.
 - Components on copied objects run `Awake` at once if the parent is active. Copy below an inactive parent.
 - The game normally pauses when its window is in the background. `src/Core/Background.cs` prevents that during a session.
 
 ## Ideas that are still open
 
-- Cauldrons, wells and other stations: contents between two world copies
-- Wild animals and the story's Wolf Mama, simulated by the host
-- Sleeping together: ask every player before the night
+- Water on the ground, and stations other than cauldrons, wells and doors, between two world copies
 - Encryption
 - A connection without a VPN app, for example a relay as an `ITransport`
 - Compressing the world copy

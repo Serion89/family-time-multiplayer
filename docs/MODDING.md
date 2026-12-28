@@ -95,7 +95,8 @@ public void OnLoad() { MultiplayerApi.UseTransport(() => new MyRelayTransport())
 ```
 
 [ITransport.cs](../src/Net/ITransport.cs) describes what each method must do, and [TcpTransport.cs](../src/Net/TcpTransport.cs) is
-the default. All players need the same transport, so set `RequiredForEveryone`.
+the default. All players need the same transport, so set `RequiredForEveryone`. The factory runs once per connection, so
+again for each try to reconnect: return a new object every time.
 
 ## Living with other mods
 
