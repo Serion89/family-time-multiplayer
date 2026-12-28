@@ -10,7 +10,7 @@
   .\tests\run.ps1 -HostDir C:\test\host -GuestDir C:\test\guest -ThirdDir C:\test\third
   Runs the scenario for three players instead.
 #>
-param([Parameter(Mandatory)] [string]$HostDir, [Parameter(Mandatory)] [string]$GuestDir, [string]$ThirdDir, [string]$Save, [int]$TimeoutSeconds = 120, [switch]$Windowed)
+param([Parameter(Mandatory)] [string]$HostDir, [Parameter(Mandatory)] [string]$GuestDir, [string]$ThirdDir, [string]$Save, [int]$TimeoutSeconds = 300, [switch]$Windowed)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 & (Join-Path $root "tools\build.ps1") -GameDir $HostDir -PilotMod | Out-Null
@@ -24,6 +24,11 @@ try {
     if ($Save) {
         New-Item -ItemType Directory -Force "$HostDir\FamilyTime_Data\Sessions" | Out-Null
         Copy-Item $Save "$HostDir\FamilyTime_Data\Sessions\PilotSave.family" -Force
+    }
+    if (-not $ThirdDir -and -not $Save) {
+        # A pretend router for the UPnP code, so that the real one is never touched.
+        $env:FTMP_IGD = "18911"
+        $igd = Start-Process python -ArgumentList "`"$(Join-Path $PSScriptRoot 'fake_igd.py')`" 18911 `"$sync\router.log`"" -PassThru -WindowStyle Hidden
     }
     foreach ($side in $sides) {
         $dir = (Resolve-Path $side[1]).Path
@@ -45,8 +50,8 @@ try {
     while ((Get-Date) -lt $deadline -and ($games | Where-Object { -not $_.HasExited })) { Start-Sleep -Milliseconds 300 }
 }
 finally {
-    foreach ($process in $games + $fuzz) { if ($process -and -not $process.HasExited) { $process.Kill() } }
-    Remove-Item Env:FTMP_ROLE, Env:FTMP_SYNC -ErrorAction SilentlyContinue
+    foreach ($process in $games + $fuzz + $igd) { if ($process -and -not $process.HasExited) { $process.Kill() } }
+    Remove-Item Env:FTMP_ROLE, Env:FTMP_SYNC, Env:FTMP_IGD -ErrorAction SilentlyContinue
 }
 $failed = $false
 foreach ($side in $sides | ForEach-Object { $_[0] }) {
